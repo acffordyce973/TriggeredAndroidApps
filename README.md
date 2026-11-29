@@ -1,0 +1,118 @@
+# Triggered Android Apps
+
+A unified, multi-module Android monorepo containing two independent, battery-efficient, Material 3 sideloaded applications sharing a common `:core` library:
+
+- **Triggered Device Actions** (`com.antigravity.triggeredactions`) — Event-driven Android device automation (Triggers → Conditions → Actions) with zero Accessibility Service footprint for full banking-app compatibility.
+- **Triggered Live Wallpaper** (`com.antigravity.triggeredwallpaper`) — Context-aware Live Wallpaper engine that dynamically switches wallpaper folders by orientation, foldable posture, charging state, time/date schedule, and GPS geofences.
+
+---
+
+## ✨ Shared Core & Unified Tokens Tab
+
+Both apps share the `:core` library (`com.antigravity.triggeredcore`), providing:
+
+- **Dedicated `Tokens` Tab (`Status` | `Sets` | `Tokens` | `Rules` | `Settings`):**
+	- Define reusable, forced-lowercase `{token}` variables of multiple types:
+		- **Geofence** (`{home}`, `{work}`) — Interactive OpenStreetMap + Leaflet picker; usable in Geofence triggers/conditions (alongside `"Any"`) and in templates (`{home}`, `{home.lat}`, `{home.lng}`, `{home.radius}`).
+		- **Text** (`{device_name}`) — Reusable custom strings across notifications, webhooks, SMS, ShareX uploads, and deep links.
+		- **Number** (`{low_battery}`) — Reusable numeric values.
+		- **File Path** (`{screenshots_dir}`) — Portable `/storage/emulated/0/...` paths with file browser.
+		- **Sound** *(Actions)* (`{alert_chime}`) — System ringtone (by Alarm/Notification/Ring/Media channel) or portable audio file path with per-device validity verification.
+		- **Webhook** *(Actions)* (`{discord_alerts}`) — Reusable Discord rich-embed or generic HTTP REST endpoints.
+		- **ShareX** *(Actions)* (`{my_sharex}`) — Reusable ShareX (`.sxcu`) uploaders with JSON/file import.
+- **Per-Device Tokens (`[undefined]` Support):**
+	- Any token can be marked **Per-Device**.
+	- When exporting a configuration and importing it onto a **different device**, per-device tokens keep their `{token}` key and all set references intact, while new per-device tokens are automatically cleared to **`[undefined]`** (and existing local per-device values on that device can be preserved when syncing updates).
+	- A badge on the **`Tokens`** tab and warning banners in **`Tokens`** and **`Rules`** highlight every `[undefined]` or unavailable token with one-tap editing.
+- **First-Launch Permissions Onboarding:** Automatic startup guidance and live missing-permission badges on `Settings` and `Status`.
+- **Collapsible Set Cards & Full-Screen Quick-Jump Editors:** Clean overview cards with tap-to-expand details and `LazyColumn` editors with pinned quick-jump pills.
+
+---
+
+## 📱 Installing & Updating via Obtainium
+
+Because both apps are built from this monorepo with their original `applicationId`s (`com.antigravity.triggeredactions` and `com.antigravity.triggeredwallpaper`) and signing key, existing installs update in-place with zero data loss.
+
+### Obtainium Configuration
+Add `https://github.com/acffordyce973/TriggeredAndroidApps` to Obtainium twice (once per app):
+
+| Setting | Triggered Device Actions | Triggered Live Wallpaper |
+| :--- | :--- | :--- |
+| **App Source URL** | `https://github.com/acffordyce973/TriggeredAndroidApps` | `https://github.com/acffordyce973/TriggeredAndroidApps` |
+| **Filter APKs by RegEx** | `TriggeredDeviceActions.*\.apk` | `TriggeredLiveWallpaper.*\.apk` |
+| **Filter Release Titles/Tags by RegEx** *(if using per-app releases)* | `^actions-v` | `^wallpaper-v` |
+| **Fallback to older releases** | Enabled | Enabled |
+
+---
+
+## 🧩 Module Highlights
+
+### 1. Triggered Device Actions (`:actions`)
+- **17 Triggers:** Geofence Location (specific or `"Any"`), Time Schedule / Interval, Device Booted, Notification Posted / Dismissed (with hardened `OTP_PRESET` extractor & Excluded Apps), Battery Level, Charging / Plugged In (`AC`/`USB`/`Wireless`/`Dock`), Wi-Fi Connected/Disconnected, Mobile Data, Bluetooth Device, Screen On/Off/Unlocked, Incoming/Ongoing/Missed Phone Call, Incoming SMS, Media Playing, App Opened/Closed, Quick Settings Tile.
+- **13 Conditions:** Geofence (`Any` or specific), Time Range (overnight wraparound), Days of Week, Months, Battery Level, Charging State, Wi-Fi, Mobile Data, Bluetooth, Screen/Lock State, Do Not Disturb State, Active App, Active Notification — combined with `ALL_AND` / `ANY_OR` and per-condition `NOT` inversion.
+- **12 Actions:** Play Sound (via Sound Tokens), Send Notification, Set Do Not Disturb (`targetSdk = 34`), Set Screen Brightness, End Call, Send SMS, Send Webhook (Discord / HTTP), ShareX Upload, Start App, Start App Shortcut, Start App Activity / Deep Link, Wait / Wait-For-Call-End.
+- **Unified Token Engine & Interactive Token Reference:** Searchable nearly full-screen **Token Guide & Examples** dialog showing built-in `{set_*}`, `{trigger*}`, `{device_*}`, `{action_upload_url}`, `{date}`/`{time}`/`{datetime}` plus all custom user `{tokens}`, alongside focus-clearing example placeholders on all action fields.
+
+### 2. Triggered Live Wallpaper (`:wallpaper`)
+- **Triggers:** Time interval, screen rotation, foldable posture change, charging state change, double-tap, Quick Settings Tile, Next Wallpaper Tile.
+- **Conditions:** Orientation, Foldable posture, Charging state, Time range, Days of week, Months, Geofence (`Any` or specific).
+- **Cross-App Geofence Import:** Import Geofence tokens directly from Triggered Device Actions JSON backups (and vice versa).
+
+---
+
+## 🔐 Permissions
+
+### Triggered Device Actions (`:actions`)
+*(Strictly omits `BIND_ACCESSIBILITY_SERVICE` for banking-app safety)*
+
+| Permission | Purpose |
+| :--- | :--- |
+| `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` / `ACCESS_BACKGROUND_LOCATION` | Hardware geofence triggers & location conditions |
+| `ACCESS_NOTIFICATION_POLICY` | Global Do Not Disturb control (`targetSdk = 34`) |
+| `BIND_NOTIFICATION_LISTENER_SERVICE` | Notification triggers, OTP extraction, and media session detection |
+| `WRITE_SETTINGS` | Set Screen Brightness action |
+| `SYSTEM_ALERT_WINDOW` | Transient `1x1` background activity launch bridge |
+| `PACKAGE_USAGE_STATS` | Foreground app detection without AccessibilityService |
+| `READ_PHONE_STATE` / `ANSWER_PHONE_CALLS` / `READ_CALL_LOG` / `READ_CONTACTS` | Call triggers, repeat-caller checks, contact filtering, End Call |
+| `RECEIVE_SMS` / `SEND_SMS` | SMS triggers and Send SMS action |
+| `BLUETOOTH_CONNECT` | Bluetooth device triggers & conditions |
+| `SCHEDULE_EXACT_ALARM` / `RECEIVE_BOOT_COMPLETED` / `FOREGROUND_SERVICE` / `POST_NOTIFICATIONS` | Reliable alarms, boot triggers, and monitor service |
+| `INTERNET` / `ACCESS_NETWORK_STATE` / `ACCESS_WIFI_STATE` | Webhooks, ShareX uploads, Wi-Fi/Mobile Data detection, OSM map tiles |
+
+### Triggered Live Wallpaper (`:wallpaper`)
+
+| Permission | Purpose |
+| :--- | :--- |
+| `MANAGE_EXTERNAL_STORAGE` / `READ_MEDIA_IMAGES` | Scanning local wallpaper image folders |
+| `ACCESS_FINE_LOCATION` / `ACCESS_COARSE_LOCATION` / `ACCESS_BACKGROUND_LOCATION` | Geofence wallpaper conditions |
+| `SCHEDULE_EXACT_ALARM` / `RECEIVE_BOOT_COMPLETED` / `POST_NOTIFICATIONS` | Reliable scheduled wallpaper changes & notifications |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Keeping scheduled transitions reliable in Doze mode |
+| `INTERNET` | Loading OpenStreetMap tiles in the Geofence map picker |
+
+---
+
+## 🛠️ Building Locally
+
+```powershell
+# Run all unit tests across :core, :actions, and :wallpaper
+.\gradlew.bat :core:testDebugUnitTest :actions:testDebugUnitTest :wallpaper:testDebugUnitTest
+
+# Build both Debug APKs
+.\BuildDebug.bat
+```
+
+---
+
+## 🙏 Credits & Acknowledgments
+- **Jetpack Compose & Material 3** (`androidx.compose`)
+- **Kotlinx Serialization & Coroutines** (`org.jetbrains.kotlinx`)
+- **Google Play Services Location** (`com.google.android.gms:play-services-location`)
+- **OkHttp** (`com.squareup.okhttp3`)
+- **Coil** (`io.coil-kt:coil-compose`)
+- **AndroidX WebKit, WorkManager, Window, DocumentFile, Navigation 3**
+- **Leaflet & OpenStreetMap** for interactive geofence map selection
+
+---
+
+## 📄 License
+Licensed under the terms of the [LICENSE](LICENSE) file in this repository.
