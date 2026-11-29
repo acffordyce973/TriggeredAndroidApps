@@ -15,6 +15,8 @@ import com.antigravity.triggeredactions.model.LiveDeviceState
 import com.antigravity.triggeredactions.model.SetCondition
 import com.antigravity.triggeredactions.model.TextMatchMode
 import com.antigravity.triggeredactions.model.TriggerEventContext
+import com.antigravity.triggeredcore.model.TokenKeyHelper
+import com.antigravity.triggeredcore.model.UserToken
 
 /**
  * Pure deterministic rule engine evaluating an [ActionSet]'s conditions (`ALL_AND` / `ANY_OR` + `boolInvert`)
@@ -37,17 +39,18 @@ object ConditionEvaluator {
 		objState: LiveDeviceState,
 		listGeofences: List<GeofenceArea>,
 		objEventContext: TriggerEventContext = TriggerEventContext(),
-		boolIgnoreUnsupported: Boolean = true
+		boolIgnoreUnsupported: Boolean = true,
+		listUserTokens: List<UserToken> = emptyList()
 	): Boolean {
 		if (!objSet.boolIsEnabled) return false
 		if (objSet.listConditions.isEmpty()) return true
 
 		return when (objSet.conditionMatchMode) {
 			ConditionMatchMode.ALL_AND -> objSet.listConditions.all { objCond ->
-				evaluateSingleCondition(objCond, objState, listGeofences, objEventContext, boolIgnoreUnsupported)
+				evaluateSingleCondition(objCond, objState, listGeofences, objEventContext, boolIgnoreUnsupported, listUserTokens)
 			}
 			ConditionMatchMode.ANY_OR -> objSet.listConditions.any { objCond ->
-				evaluateSingleCondition(objCond, objState, listGeofences, objEventContext, boolIgnoreUnsupported)
+				evaluateSingleCondition(objCond, objState, listGeofences, objEventContext, boolIgnoreUnsupported, listUserTokens)
 			}
 		}
 	}
@@ -60,6 +63,7 @@ object ConditionEvaluator {
 	 * @param listGeofences Configured geofences.
 	 * @param objEventContext Trigger context payload.
 	 * @param boolIgnoreUnsupported Whether to skip checks for unsupported hardware.
+	 * @param listUserTokens Configured user tokens for expanding `{list}` / `{geofence_group}` references.
 	 * @return Final boolean truth value for this condition.
 	 */
 	fun evaluateSingleCondition(
@@ -67,22 +71,23 @@ object ConditionEvaluator {
 		objState: LiveDeviceState,
 		listGeofences: List<GeofenceArea>,
 		objEventContext: TriggerEventContext = TriggerEventContext(),
-		boolIgnoreUnsupported: Boolean = true
+		boolIgnoreUnsupported: Boolean = true,
+		listUserTokens: List<UserToken> = emptyList()
 	): Boolean {
 		val boolRaw = when (objCondition) {
-			is SetCondition.GeofenceCondition -> evaluateGeofence(objCondition, objState, listGeofences, boolIgnoreUnsupported)
+			is SetCondition.GeofenceCondition -> evaluateGeofence(objCondition, objState, listGeofences, boolIgnoreUnsupported, listUserTokens)
 			is SetCondition.TimeCondition -> evaluateTime(objCondition, objState)
 			is SetCondition.DeviceUnlockedCondition -> objState.boolDeviceUnlocked == objCondition.boolRequireUnlocked
 			is SetCondition.ScreenStateCondition -> objState.boolScreenOn == objCondition.boolRequireScreenOn
-			is SetCondition.WifiCondition -> evaluateWifi(objCondition, objState)
+			is SetCondition.WifiCondition -> evaluateWifi(objCondition, objState, listUserTokens)
 			is SetCondition.MobileDataCondition -> evaluateMobileData(objCondition, objState, boolIgnoreUnsupported)
-			is SetCondition.BluetoothCondition -> evaluateBluetooth(objCondition, objState, boolIgnoreUnsupported)
-			is SetCondition.MediaPlayingCondition -> evaluateMedia(objCondition, objState)
+			is SetCondition.BluetoothCondition -> evaluateBluetooth(objCondition, objState, boolIgnoreUnsupported, listUserTokens)
+			is SetCondition.MediaPlayingCondition -> evaluateMedia(objCondition, objState, listUserTokens)
 			is SetCondition.OngoingCallCondition -> evaluateOngoingCall(objCondition, objState, objEventContext, boolIgnoreUnsupported)
 			is SetCondition.DndStatusCondition -> evaluateDnd(objCondition, objState)
 			is SetCondition.BatteryStatusCondition -> evaluateBattery(objCondition, objState)
 			is SetCondition.ChargingCondition -> evaluateCharging(objCondition, objState)
-			is SetCondition.AppRunningCondition -> evaluateAppRunning(objCondition, objState)
+			is SetCondition.AppRunningCondition -> evaluateAppRunning(objCondition, objState, listUserTokens)
 		}
 		return if (objCondition.boolInvert) !boolRaw else boolRaw
 	}
@@ -104,7 +109,8 @@ object ConditionEvaluator {
 		objCondition: SetCondition.GeofenceCondition,
 		objState: LiveDeviceState,
 		listGeofences: List<GeofenceArea>,
-		boolIgnoreUnsupported: Boolean
+		boolIgnoreUnsupported: Boolean,
+		listUserTokens: List<UserToken> = emptyList()
 	): Boolean {
 		if (!objState.boolSupportsLocation) {
 			return boolIgnoreUnsupported
@@ -120,19 +126,14 @@ object ConditionEvaluator {
 			return boolInsideAny == objCondition.boolInside
 		}
 
-		// Check active geofence transition set first, then fall back to spherical/WGS84 distance calculation
-		val boolInsideByActiveSet = objState.setActiveGeofenceIds.contains(objCondition.stringGeofenceId)
-		val objTargetArea = listGeofences.find { it.stringId == objCondition.stringGeofenceId }
+		val setTargetIds = TokenKeyHelper.expandGeofenceSelection(objCondition.stringGeofenceId, listUserTokens)
+		if (setTargetIds.isEmpty()) return false
+		val listTargets = listGeofences.filter { it.stringId in setTargetIds }
+		val boolInsideByActiveSet = setTargetIds.any { objState.setActiveGeofenceIds.contains(it) }
 		val boolInside = if (boolInsideByActiveSet) {
 			true
-		} else if (objTargetArea != null && objState.doubleLatitude != null && objState.doubleLongitude != null) {
-			val doubleDistanceMeters = computeDistanceMeters(
-				objState.doubleLatitude,
-				objState.doubleLongitude,
-				objTargetArea.doubleLatitude,
-				objTargetArea.doubleLongitude
-			)
-			doubleDistanceMeters <= objTargetArea.floatRadiusMeters
+		} else if (listTargets.isNotEmpty() && objState.doubleLatitude != null && objState.doubleLongitude != null) {
+			listTargets.any { isInsideGeofenceArea(objState, it) }
 		} else {
 			return false
 		}
@@ -196,7 +197,8 @@ object ConditionEvaluator {
 
 	private fun evaluateWifi(
 		objCondition: SetCondition.WifiCondition,
-		objState: LiveDeviceState
+		objState: LiveDeviceState,
+		listUserTokens: List<UserToken> = emptyList()
 	): Boolean {
 		if (!objCondition.boolRequireConnected) {
 			return !objState.boolWifiConnected
@@ -208,7 +210,8 @@ object ConditionEvaluator {
 		return ContextTemplateEngine.evaluateTextMatch(
 			objState.stringWifiSsid,
 			objCondition.ssidMatchMode,
-			objCondition.stringSsidFilter
+			objCondition.stringSsidFilter,
+			listUserTokens
 		).boolMatched
 	}
 
@@ -228,7 +231,8 @@ object ConditionEvaluator {
 	private fun evaluateBluetooth(
 		objCondition: SetCondition.BluetoothCondition,
 		objState: LiveDeviceState,
-		boolIgnoreUnsupported: Boolean
+		boolIgnoreUnsupported: Boolean,
+		listUserTokens: List<UserToken> = emptyList()
 	): Boolean {
 		if (!objState.boolSupportsBluetooth) return boolIgnoreUnsupported
 		val boolAnyConnected = objState.setConnectedBluetoothNames.isNotEmpty() || objState.setConnectedBluetoothMacs.isNotEmpty()
@@ -236,38 +240,41 @@ object ConditionEvaluator {
 			if (objCondition.deviceMatchMode == TextMatchMode.ANY || objCondition.stringDeviceNameOrMac.isBlank()) {
 				return !boolAnyConnected
 			}
-			return !matchesAnyConnectedBluetooth(objState, objCondition.deviceMatchMode, objCondition.stringDeviceNameOrMac)
+			return !matchesAnyConnectedBluetooth(objState, objCondition.deviceMatchMode, objCondition.stringDeviceNameOrMac, listUserTokens)
 		}
 
 		if (!boolAnyConnected) return false
 		if (objCondition.deviceMatchMode == TextMatchMode.ANY || objCondition.stringDeviceNameOrMac.isBlank()) {
 			return true
 		}
-		return matchesAnyConnectedBluetooth(objState, objCondition.deviceMatchMode, objCondition.stringDeviceNameOrMac)
+		return matchesAnyConnectedBluetooth(objState, objCondition.deviceMatchMode, objCondition.stringDeviceNameOrMac, listUserTokens)
 	}
 
 	private fun matchesAnyConnectedBluetooth(
 		objState: LiveDeviceState,
 		matchMode: TextMatchMode,
-		stringFilter: String
+		stringFilter: String,
+		listUserTokens: List<UserToken> = emptyList()
 	): Boolean {
 		val setCandidates = objState.setConnectedBluetoothNames + objState.setConnectedBluetoothMacs
 		return setCandidates.any { stringCandidate ->
-			ContextTemplateEngine.evaluateTextMatch(stringCandidate, matchMode, stringFilter).boolMatched
+			ContextTemplateEngine.evaluateTextMatch(stringCandidate, matchMode, stringFilter, listUserTokens).boolMatched
 		}
 	}
 
 	private fun evaluateMedia(
 		objCondition: SetCondition.MediaPlayingCondition,
-		objState: LiveDeviceState
+		objState: LiveDeviceState,
+		listUserTokens: List<UserToken> = emptyList()
 	): Boolean {
+		val listTargetPkgs = TokenKeyHelper.expandCommaOrTokenPattern(objCondition.stringAppPackage, listUserTokens)
 		if (!objCondition.boolRequirePlaying) {
-			if (objCondition.stringAppPackage.isBlank()) return !objState.boolMediaPlaying
-			return !objState.setPlayingMediaPackages.contains(objCondition.stringAppPackage)
+			if (listTargetPkgs.isEmpty()) return !objState.boolMediaPlaying
+			return listTargetPkgs.none { objState.setPlayingMediaPackages.contains(it) }
 		}
 		if (!objState.boolMediaPlaying) return false
-		if (objCondition.stringAppPackage.isBlank()) return true
-		return objState.setPlayingMediaPackages.contains(objCondition.stringAppPackage)
+		if (listTargetPkgs.isEmpty()) return true
+		return listTargetPkgs.any { objState.setPlayingMediaPackages.contains(it) }
 	}
 
 	private fun evaluateOngoingCall(
@@ -335,28 +342,31 @@ object ConditionEvaluator {
 
 	private fun evaluateAppRunning(
 		objCondition: SetCondition.AppRunningCondition,
-		objState: LiveDeviceState
+		objState: LiveDeviceState,
+		listUserTokens: List<UserToken> = emptyList()
 	): Boolean {
-		val stringTargetPkg = objCondition.stringPackageName.trim()
-		if (stringTargetPkg.isEmpty()) return false
+		val listTargetPkgs = TokenKeyHelper.expandCommaOrTokenPattern(objCondition.stringPackageName, listUserTokens)
+		if (listTargetPkgs.isEmpty()) return false
 
-		return when (objCondition.checkMode) {
-			AppRunningCheckMode.FOREGROUND_NOW -> {
-				objState.stringCurrentForegroundPackage == stringTargetPkg
-			}
-			AppRunningCheckMode.RECENT_FOREGROUND -> {
-				if (objState.stringCurrentForegroundPackage == stringTargetPkg) {
-					true
-				} else {
-					val longLastSeen = objState.mapRecentForegroundTimestamps[stringTargetPkg] ?: return false
-					val longElapsedMs = System.currentTimeMillis() - longLastSeen
-					longElapsedMs <= (objCondition.intRecentWindowSeconds.coerceAtLeast(1) * 1000L)
+		return listTargetPkgs.any { stringTargetPkg ->
+			when (objCondition.checkMode) {
+				AppRunningCheckMode.FOREGROUND_NOW -> {
+					objState.stringCurrentForegroundPackage == stringTargetPkg
 				}
-			}
-			AppRunningCheckMode.FOREGROUND_OR_ACTIVE_MEDIA_NOTIF -> {
-				objState.stringCurrentForegroundPackage == stringTargetPkg ||
-					objState.setPlayingMediaPackages.contains(stringTargetPkg) ||
-					objState.setActiveNotificationPackages.contains(stringTargetPkg)
+				AppRunningCheckMode.RECENT_FOREGROUND -> {
+					if (objState.stringCurrentForegroundPackage == stringTargetPkg) {
+						true
+					} else {
+						val longLastSeen = objState.mapRecentForegroundTimestamps[stringTargetPkg] ?: return@any false
+						val longElapsedMs = System.currentTimeMillis() - longLastSeen
+						longElapsedMs <= (objCondition.intRecentWindowSeconds.coerceAtLeast(1) * 1000L)
+					}
+				}
+				AppRunningCheckMode.FOREGROUND_OR_ACTIVE_MEDIA_NOTIF -> {
+					objState.stringCurrentForegroundPackage == stringTargetPkg ||
+						objState.setPlayingMediaPackages.contains(stringTargetPkg) ||
+						objState.setActiveNotificationPackages.contains(stringTargetPkg)
+				}
 			}
 		}
 	}

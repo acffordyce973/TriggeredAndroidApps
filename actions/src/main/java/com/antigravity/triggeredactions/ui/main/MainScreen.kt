@@ -34,11 +34,15 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.antigravity.triggeredactions.data.InstalledAppsRepository
+import com.antigravity.triggeredcore.model.CoreListItemKind
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -74,6 +78,12 @@ fun MainScreen(
 	val objUiState by objViewModel.flowUiState.collectAsStateWithLifecycle()
 	var intSelectedTab by rememberSaveable { mutableIntStateOf(0) }
 	var intPermCheckTick by remember { mutableIntStateOf(0) }
+	var listInstalledAppPairs by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+
+	LaunchedEffect(objContext) {
+		listInstalledAppPairs = InstalledAppsRepository.getInstalledApps(objContext)
+			.map { it.stringAppLabel to it.stringPackageName }
+	}
 
 	DisposableEffect(objLifecycleOwner) {
 		val objObserver = LifecycleEventObserver { _, event ->
@@ -308,6 +318,13 @@ fun MainScreen(
 					2 -> CoreTokensTab(
 						listTokens = objUiState.listUserTokens,
 						setSupportedTypes = TokenType.entries.toSet(),
+						setSupportedListKinds = setOf(
+							CoreListItemKind.TEXT,
+							CoreListItemKind.APP_PACKAGE,
+							CoreListItemKind.PHONE_NUMBER,
+							CoreListItemKind.GEOFENCE
+						),
+						listInstalledApps = listInstalledAppPairs,
 						isTokenValidOnDevice = isTokenValidOnThisDevice,
 						onSaveToken = { objViewModel.saveUserToken(it) },
 						onDeleteToken = { objViewModel.deleteUserToken(it) },

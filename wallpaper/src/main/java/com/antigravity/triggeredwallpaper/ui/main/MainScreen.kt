@@ -50,6 +50,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
+import com.antigravity.triggeredcore.model.CoreListItemKind
 import com.antigravity.triggeredcore.model.TokenType
 import com.antigravity.triggeredcore.ui.tokens.CoreTokensTab
 import com.antigravity.triggeredwallpaper.engine.DeviceStateManager
@@ -282,7 +283,18 @@ fun MainScreen(
 					)
 					2 -> CoreTokensTab(
 						listTokens = uiState.listUserTokens,
-						setSupportedTypes = setOf(TokenType.GEOFENCE, TokenType.TEXT, TokenType.NUMBER, TokenType.FILE_PATH),
+						setSupportedTypes = setOf(
+							TokenType.GEOFENCE,
+							TokenType.LIST,
+							TokenType.TEXT,
+							TokenType.NUMBER,
+							TokenType.FILE_PATH
+						),
+						setSupportedListKinds = setOf(
+							CoreListItemKind.GEOFENCE,
+							CoreListItemKind.FOLDER_URI,
+							CoreListItemKind.TEXT
+						),
 						onSaveToken = { viewModel.saveUserToken(it) },
 						onDeleteToken = { viewModel.deleteUserToken(it) },
 						onExtraHeaderContent = {

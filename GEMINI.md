@@ -5,7 +5,7 @@
 
 1. **`:core`** (`com.antigravity.triggeredcore`, `minSdk = 24`, `compileSdk = 36`)
 	- Shared Android library containing:
-		- `model/CoreTokenModels.kt`: Unified typed `UserToken` system (`TEXT`, `NUMBER`, `GEOFENCE`, `SOUND`, `WEBHOOK`, `SHAREX`, `FILE_PATH`), forced-lowercase `{token_key}` normalization (`TokenKeyHelper`), reserved system-token collision protection, and cross-device `Per-Device` import logic (`[undefined]` state).
+		- `model/CoreTokenModels.kt`: Unified typed `UserToken` system (`TEXT`, `NUMBER`, `GEOFENCE`, `SOUND`, `WEBHOOK`, `SHAREX`, `FILE_PATH`, `LIST` with `CoreListItemKind`), forced-lowercase `{token_key}` normalization (`TokenKeyHelper`), list/geofence-group expansion helpers, reserved system-token collision protection, and cross-device `Per-Device` import logic (`[undefined]` state).
 		- `ui/tokens/CoreTokensTab.kt`: Shared **Tokens & Variables** tab and `UserTokenEditDialog` supporting interactive geofence picking, system sound / audio file browsing, webhook & ShareX `.sxcu` editing, and `[undefined]` attention alerts.
 		- `ui/components/InteractiveGeofenceMap.kt` + `assets/map.html`: Shared OpenStreetMap + Leaflet interactive geofence map picker.
 		- `ui/components/PlaceholderHintTextField.kt`: Focus-clearing example placeholder text field.

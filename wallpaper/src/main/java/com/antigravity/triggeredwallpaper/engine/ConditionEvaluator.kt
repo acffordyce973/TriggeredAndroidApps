@@ -1,6 +1,8 @@
 package com.antigravity.triggeredwallpaper.engine
 
 import android.location.Location
+import com.antigravity.triggeredcore.model.TokenKeyHelper
+import com.antigravity.triggeredcore.model.UserToken
 import com.antigravity.triggeredwallpaper.model.AppSettings
 import com.antigravity.triggeredwallpaper.model.ChargingCondition
 import com.antigravity.triggeredwallpaper.model.DeviceState
@@ -17,7 +19,8 @@ object ConditionEvaluator {
 		targetScreen: WallpaperTarget,
 		listFolderSets: List<FolderSet>,
 		listGeofences: List<GeofenceArea>,
-		objSettings: AppSettings? = null
+		objSettings: AppSettings? = null,
+		listUserTokens: List<UserToken> = emptyList()
 	): FolderSet? {
 		// 1. Quick Settings Tile override:
 		// When active, force the enabled set marked with Quick Tile trigger regardless of other conditions and triggers
@@ -34,7 +37,7 @@ object ConditionEvaluator {
 
 		val boolIgnoreUnsupported = objSettings?.boolIgnoreUnsupportedConditions ?: true
 		val listMatchingSets = listFolderSets.filter { objSet ->
-			isSetMatching(objSet, objDeviceState, targetScreen, listGeofences, boolIgnoreUnsupported)
+			isSetMatching(objSet, objDeviceState, targetScreen, listGeofences, boolIgnoreUnsupported, listUserTokens)
 		}
 
 		if (listMatchingSets.isEmpty()) {
@@ -52,7 +55,8 @@ object ConditionEvaluator {
 		objDeviceState: DeviceState,
 		targetScreen: WallpaperTarget,
 		listGeofences: List<GeofenceArea>,
-		boolIgnoreUnsupported: Boolean = true
+		boolIgnoreUnsupported: Boolean = true,
+		listUserTokens: List<UserToken> = emptyList()
 	): Boolean {
 		// 0. Enabled check
 		if (!objSet.boolIsEnabled) {
@@ -123,15 +127,20 @@ object ConditionEvaluator {
 						return false
 					}
 				} else {
-					val objTargetArea = listGeofences.find { it.stringId == objSet.geofenceCondition.stringGeofenceId }
-						?: return false
-					val doubleDistanceMeters = computeDistanceMeters(
-						doubleLat,
-						doubleLon,
-						objTargetArea.doubleLatitude,
-						objTargetArea.doubleLongitude
+					val setTargetIds = TokenKeyHelper.expandGeofenceSelection(
+						objSet.geofenceCondition.stringGeofenceId,
+						listUserTokens
 					)
-					val boolInside = doubleDistanceMeters <= objTargetArea.floatRadiusMeters
+					val listTargets = listGeofences.filter { it.stringId in setTargetIds }
+					if (listTargets.isEmpty()) return false
+					val boolInside = listTargets.any { objTargetArea ->
+						computeDistanceMeters(
+							doubleLat,
+							doubleLon,
+							objTargetArea.doubleLatitude,
+							objTargetArea.doubleLongitude
+						) <= objTargetArea.floatRadiusMeters
+					}
 					if (boolInside != objSet.geofenceCondition.boolInside) {
 						return false
 					}

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.antigravity.triggeredcore.model.TokenKeyHelper
 import com.antigravity.triggeredwallpaper.data.WallpaperRepository
 import com.antigravity.triggeredwallpaper.model.FolderSet
 import com.antigravity.triggeredwallpaper.model.GeofenceArea
@@ -72,9 +73,9 @@ object WallpaperGeofenceScheduler {
 		// Filter to geofences referenced by active sets (or ALL geofences if any active set uses "Any" blank ID)
 		val listActiveGeofenceSets = listSetsToCheck.filter { it.boolIsEnabled && it.geofenceCondition.boolEnabled }
 		val boolReferencesAnyLocation = listActiveGeofenceSets.any { it.geofenceCondition.stringGeofenceId.isBlank() }
+		val listUserTokens = runCatching { WallpaperRepository.getInstance(context).flowUserTokens.value }.getOrDefault(emptyList())
 		val setReferencedIds = listActiveGeofenceSets
-			.map { it.geofenceCondition.stringGeofenceId }
-			.filter { it.isNotBlank() }
+			.flatMap { TokenKeyHelper.expandGeofenceSelection(it.geofenceCondition.stringGeofenceId, listUserTokens) }
 			.toSet()
 
 		val listActiveGeofences = if (boolReferencesAnyLocation) {

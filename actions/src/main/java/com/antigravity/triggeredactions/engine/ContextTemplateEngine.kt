@@ -11,6 +11,8 @@ import com.antigravity.triggeredactions.model.SoundProfile
 import com.antigravity.triggeredactions.model.SystemActivityPreset
 import com.antigravity.triggeredactions.model.TextMatchMode
 import com.antigravity.triggeredactions.model.TriggerEventContext
+import com.antigravity.triggeredcore.model.TokenKeyHelper
+import com.antigravity.triggeredcore.model.UserToken
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -111,8 +113,24 @@ object ContextTemplateEngine {
 	fun evaluateTextMatch(
 		stringInput: String,
 		matchMode: TextMatchMode,
-		stringPattern: String
+		stringPattern: String,
+		listUserTokens: List<UserToken> = emptyList()
 	): PatternMatchOutcome {
+		// If pattern contains {token} references (e.g. {trusted_wifi}, {urgent_keywords}), expand and match ANY entry
+		if (matchMode != TextMatchMode.ANY &&
+			matchMode != TextMatchMode.OTP_PRESET &&
+			listUserTokens.isNotEmpty() &&
+			stringPattern.contains('{')
+		) {
+			val listExpanded = TokenKeyHelper.expandCommaOrTokenPattern(stringPattern, listUserTokens)
+			if (listExpanded.isEmpty()) return PatternMatchOutcome(boolMatched = false)
+			for (stringTerm in listExpanded) {
+				val objOutcome = evaluateTextMatch(stringInput, matchMode, stringTerm, emptyList())
+				if (objOutcome.boolMatched) return objOutcome
+			}
+			return PatternMatchOutcome(boolMatched = false)
+		}
+
 		return when (matchMode) {
 			TextMatchMode.ANY -> PatternMatchOutcome(boolMatched = true, stringPrimaryMatch = stringInput)
 
@@ -325,7 +343,8 @@ object ContextTemplateEngine {
 		stringNumberOrSender: String,
 		boolIsInContacts: Boolean,
 		boolIsStarred: Boolean,
-		stringPattern: String = ""
+		stringPattern: String = "",
+		listUserTokens: List<UserToken> = emptyList()
 	): Boolean {
 		return when (contactFilterMode) {
 			ContactFilterMode.ANY -> true
@@ -335,7 +354,11 @@ object ContextTemplateEngine {
 			ContactFilterMode.SPECIFIC_NUMBERS_OR_REGEX -> {
 				if (stringPattern.isBlank()) return true
 				val stringNormalizedInput = normalizePhoneDigits(stringNumberOrSender)
-				val listTokens = stringPattern.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+				val listTokens = if (listUserTokens.isNotEmpty() && stringPattern.contains('{')) {
+					TokenKeyHelper.expandCommaOrTokenPattern(stringPattern, listUserTokens)
+				} else {
+					stringPattern.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+				}
 				listTokens.any { stringToken ->
 					if (stringToken.startsWith("re:", ignoreCase = true)) {
 						evaluateSafeRegex(stringNumberOrSender, stringToken.substring(3), boolFullMatch = false).boolMatched

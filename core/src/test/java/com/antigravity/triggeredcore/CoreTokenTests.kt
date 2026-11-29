@@ -1,6 +1,7 @@
 package com.antigravity.triggeredcore
 
 import com.antigravity.triggeredcore.model.CoreGeofenceData
+import com.antigravity.triggeredcore.model.CoreListItemKind
 import com.antigravity.triggeredcore.model.TokenKeyHelper
 import com.antigravity.triggeredcore.model.TokenType
 import com.antigravity.triggeredcore.model.UserToken
@@ -139,5 +140,56 @@ class CoreTokenTests {
 		)
 		assertFalse(listSameDevice[2].boolIsUndefined)
 		assertEquals("/storage/emulated/0/DCIM/Screenshots", listSameDevice[2].stringTextValue)
+	}
+
+	@Test
+	fun testListTokenExpansionAndGeofenceGroupResolution() {
+		val objAppList = UserToken(
+			stringId = "tok-apps",
+			stringKey = "otp_excluded_apps",
+			stringDisplayName = "OTP Excluded Apps",
+			enumType = TokenType.LIST,
+			enumListItemKind = CoreListItemKind.APP_PACKAGE,
+			listValues = listOf("com.microsoft.xboxone.smartglass", "com.amazon.mShop")
+		)
+		val objWifiList = UserToken(
+			stringId = "tok-wifi",
+			stringKey = "trusted_wifi",
+			stringDisplayName = "Trusted Wi-Fi",
+			enumType = TokenType.LIST,
+			enumListItemKind = CoreListItemKind.TEXT,
+			listValues = listOf("Home-5G", "Home-2.4G")
+		)
+		val objGeoGroup = UserToken(
+			stringId = "tok-safe",
+			stringKey = "safe_places",
+			stringDisplayName = "Safe Places",
+			enumType = TokenType.LIST,
+			enumListItemKind = CoreListItemKind.GEOFENCE,
+			listValues = listOf("geo-home", "geo-parents")
+		)
+		val listTokens = listOf(objAppList, objWifiList, objGeoGroup)
+
+		val mapResolved = TokenKeyHelper.resolveTokenMap(listTokens)
+		assertEquals("Home-5G, Home-2.4G", mapResolved["trusted_wifi"])
+		assertEquals("2", mapResolved["trusted_wifi.count"])
+
+		val listExpandedApps = TokenKeyHelper.expandListEntries(
+			listOf("{otp_excluded_apps}", "com.ebay.mobile"),
+			listTokens
+		)
+		assertEquals(
+			listOf("com.microsoft.xboxone.smartglass", "com.amazon.mShop", "com.ebay.mobile"),
+			listExpandedApps
+		)
+
+		val listExpandedWifi = TokenKeyHelper.expandCommaOrTokenPattern("{trusted_wifi}, Office-Guest", listTokens)
+		assertEquals(listOf("Home-5G", "Home-2.4G", "Office-Guest"), listExpandedWifi)
+
+		val setGeoById = TokenKeyHelper.expandGeofenceSelection("tok-safe", listTokens)
+		assertEquals(setOf("geo-home", "geo-parents"), setGeoById)
+
+		val setGeoByPlaceholder = TokenKeyHelper.expandGeofenceSelection("{safe_places}", listTokens)
+		assertEquals(setOf("geo-home", "geo-parents"), setGeoByPlaceholder)
 	}
 }

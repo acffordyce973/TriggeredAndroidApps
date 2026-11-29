@@ -20,6 +20,7 @@ Both apps share the `:core` library (`com.antigravity.triggeredcore`), providing
 		- **Sound** *(Actions)* (`{alert_chime}`) — System ringtone (by Alarm/Notification/Ring/Media channel) or portable audio file path with per-device validity verification.
 		- **Webhook** *(Actions)* (`{discord_alerts}`) — Reusable Discord rich-embed or generic HTTP REST endpoints.
 		- **ShareX** *(Actions)* (`{my_sharex}`) — Reusable ShareX (`.sxcu`) uploaders with JSON/file import.
+		- **List / Array** (`{otp_excluded_apps}`, `{trusted_wifi}`, `{safe_places}`, `{family_numbers}`, `{portrait_folders}`) — Reusable lists of Installed Apps, Geofence Locations, Phone Numbers, Text/SSID/Bluetooth/Keyword entries, or Per-Device Wallpaper Folders; supports `{token}` expansion across triggers/conditions/folders and `{token.count}` in templates.
 - **Per-Device Tokens (`[undefined]` Support):**
 	- Any token can be marked **Per-Device**.
 	- When exporting a configuration and importing it onto a **different device**, per-device tokens keep their `{token}` key and all set references intact, while new per-device tokens are automatically cleared to **`[undefined]`** (and existing local per-device values on that device can be preserved when syncing updates).

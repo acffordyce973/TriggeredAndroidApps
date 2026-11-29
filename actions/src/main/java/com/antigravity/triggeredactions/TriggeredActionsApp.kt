@@ -28,7 +28,8 @@ class TriggeredActionsApp : Application() {
 				this,
 				objConfig.listGeofences,
 				objConfig.listActionSets,
-				objConfig.objSettings.boolMasterEngineEnabled
+				objConfig.objSettings.boolMasterEngineEnabled,
+				objConfig.listUserTokens
 			)
 			ActionAlarmScheduler.synchronizeTimeTriggers(
 				this,
@@ -48,7 +49,8 @@ class TriggeredActionsApp : Application() {
 				this@TriggeredActionsApp,
 				objRepo.flowGeofences.value,
 				objRepo.flowActionSets.value,
-				objRepo.flowSettings.value.boolMasterEngineEnabled
+				objRepo.flowSettings.value.boolMasterEngineEnabled,
+				objRepo.flowUserTokens.value
 			)
 			ActionAlarmScheduler.synchronizeTimeTriggers(
 				this@TriggeredActionsApp,

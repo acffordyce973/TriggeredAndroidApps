@@ -75,7 +75,7 @@ class TriggeredWallpaperService : WallpaperService() {
 			val objSettings = repository.flowSettings.value
 			val listSets = repository.flowFolderSets.value
 			val listGeos = repository.flowGeofences.value
-			val objHomeSet = ConditionEvaluator.evaluateMatchingSet(objCurrentState, WallpaperTarget.HOME, listSets, listGeos, objSettings)
+			val objHomeSet = ConditionEvaluator.evaluateMatchingSet(objCurrentState, WallpaperTarget.HOME, listSets, listGeos, objSettings, repository.flowUserTokens.value)
 			val boolChangeOnRotate = objHomeSet?.boolChangeOnRotate ?: false
 			val boolChangeOnFold = objHomeSet?.boolChangeOnFold ?: false
 			if (boolChangeOnRotate || boolChangeOnFold) {
@@ -124,7 +124,7 @@ class TriggeredWallpaperService : WallpaperService() {
 				val objCurrentState = DeviceStateManager.getDeviceState(applicationContext)
 				val listSets = objRepository.flowFolderSets.value
 				val listGeos = objRepository.flowGeofences.value
-				val objHomeSet = ConditionEvaluator.evaluateMatchingSet(objCurrentState, WallpaperTarget.HOME, listSets, listGeos, objRepository.flowSettings.value)
+				val objHomeSet = ConditionEvaluator.evaluateMatchingSet(objCurrentState, WallpaperTarget.HOME, listSets, listGeos, objRepository.flowSettings.value, objRepository.flowUserTokens.value)
 				val boolChangeOnDoubleTap = objHomeSet?.boolChangeOnDoubleTap ?: true
 				if (boolChangeOnDoubleTap) {
 					engineScope.launch(Dispatchers.IO) {

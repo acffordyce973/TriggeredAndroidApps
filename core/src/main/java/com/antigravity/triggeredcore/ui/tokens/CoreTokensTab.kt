@@ -29,8 +29,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -78,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.antigravity.triggeredcore.model.CoreGeofenceData
+import com.antigravity.triggeredcore.model.CoreListItemKind
 import com.antigravity.triggeredcore.model.CoreRingtoneType
 import com.antigravity.triggeredcore.model.CoreShareXData
 import com.antigravity.triggeredcore.model.CoreShareXHttpMethod
@@ -115,6 +118,8 @@ import kotlin.math.roundToInt
 fun CoreTokensTab(
 	listTokens: List<UserToken>,
 	setSupportedTypes: Set<TokenType> = TokenType.entries.toSet(),
+	setSupportedListKinds: Set<CoreListItemKind> = CoreListItemKind.entries.toSet(),
+	listInstalledApps: List<Pair<String, String>> = emptyList(),
 	isTokenValidOnDevice: (UserToken) -> Boolean = { !it.boolIsUndefined },
 	onSaveToken: (UserToken) -> Unit,
 	onDeleteToken: (String) -> Unit,
@@ -293,6 +298,9 @@ fun CoreTokensTab(
 		UserTokenEditDialog(
 			objInitialToken = null,
 			setSupportedTypes = setSupportedTypes,
+			setSupportedListKinds = setSupportedListKinds,
+			listAllTokens = listTokens,
+			listInstalledApps = listInstalledApps,
 			setExistingKeys = listTokens.map { TokenKeyHelper.normalizeTokenKey(it.stringKey) }.toSet(),
 			onDismiss = { boolShowCreateDialog = false },
 			onSave = { objSaved ->
@@ -306,6 +314,9 @@ fun CoreTokensTab(
 		UserTokenEditDialog(
 			objInitialToken = objTarget,
 			setSupportedTypes = setSupportedTypes,
+			setSupportedListKinds = setSupportedListKinds,
+			listAllTokens = listTokens,
+			listInstalledApps = listInstalledApps,
 			setExistingKeys = listTokens
 				.filter { it.stringId != objTarget.stringId }
 				.map { TokenKeyHelper.normalizeTokenKey(it.stringKey) }
@@ -501,6 +512,7 @@ fun getTokenTypeIcon(enumType: TokenType): ImageVector = when (enumType) {
 	TokenType.WEBHOOK -> Icons.Default.Webhook
 	TokenType.SHAREX -> Icons.Default.CloudUpload
 	TokenType.FILE_PATH -> Icons.Default.FolderOpen
+	TokenType.LIST -> Icons.AutoMirrored.Filled.FormatListBulleted
 }
 
 
@@ -512,6 +524,9 @@ fun getTokenTypeIcon(enumType: TokenType): ImageVector = when (enumType) {
  *
  * @param objInitialToken Existing token to edit, or null to create a new one.
  * @param setSupportedTypes Allowed token types for this app.
+ * @param setSupportedListKinds Allowed [CoreListItemKind]s when creating a [TokenType.LIST] token.
+ * @param listAllTokens All existing user tokens (used for Geofence list checkboxes).
+ * @param listInstalledApps Optional list of `(label, packageName)` pairs for App Package list picking.
  * @param setExistingKeys Normalized keys already in use by other tokens.
  * @param onDismiss Dismiss callback.
  * @param onSave Save callback returning the validated [UserToken].
@@ -522,6 +537,9 @@ fun getTokenTypeIcon(enumType: TokenType): ImageVector = when (enumType) {
 fun UserTokenEditDialog(
 	objInitialToken: UserToken?,
 	setSupportedTypes: Set<TokenType>,
+	setSupportedListKinds: Set<CoreListItemKind> = CoreListItemKind.entries.toSet(),
+	listAllTokens: List<UserToken> = emptyList(),
+	listInstalledApps: List<Pair<String, String>> = emptyList(),
 	setExistingKeys: Set<String>,
 	onDismiss: () -> Unit,
 	onSave: (UserToken) -> Unit
@@ -589,6 +607,35 @@ fun UserTokenEditDialog(
 	}
 	var stringSxcuPaste by remember { mutableStateOf("") }
 	var stringSxcuStatus by remember { mutableStateOf<String?>(null) }
+
+	// List / Array state
+	var enumListKind by remember {
+		mutableStateOf(
+			objInitialToken?.enumListItemKind
+				?: setSupportedListKinds.firstOrNull()
+				?: CoreListItemKind.TEXT
+		)
+	}
+	var listItems by remember { mutableStateOf(objInitialToken?.listValues ?: emptyList()) }
+	var stringNewListItem by remember { mutableStateOf("") }
+	var stringAppSearchQuery by remember { mutableStateOf("") }
+
+	val objFolderTreeLauncher = rememberLauncherForActivityResult(
+		ActivityResultContracts.OpenDocumentTree()
+	) { uriTree ->
+		if (uriTree != null) {
+			runCatching {
+				objContext.contentResolver.takePersistableUriPermission(
+					uriTree,
+					Intent.FLAG_GRANT_READ_URI_PERMISSION
+				)
+			}
+			val stringUri = uriTree.toString()
+			if (stringUri !in listItems) {
+				listItems = listItems + stringUri
+			}
+		}
+	}
 
 	// Launchers
 	val objRingtoneLauncher = rememberLauncherForActivityResult(
@@ -723,6 +770,7 @@ fun UserTokenEditDialog(
 						TokenType.WEBHOOK -> "e.g. Discord Alerts"
 						TokenType.SHAREX -> "e.g. Personal ShareX"
 						TokenType.FILE_PATH -> "e.g. Screenshots Folder"
+						TokenType.LIST -> "e.g. OTP Excluded Apps"
 					},
 					modifier = Modifier.fillMaxWidth()
 				)
@@ -1075,6 +1123,215 @@ fun UserTokenEditDialog(
 							)
 						}
 					}
+
+					TokenType.LIST -> {
+						Text(
+							text = "List Item Kind",
+							style = MaterialTheme.typography.labelLarge,
+							fontWeight = FontWeight.SemiBold
+						)
+						FlowRow(
+							horizontalArrangement = Arrangement.spacedBy(6.dp),
+							verticalArrangement = Arrangement.spacedBy(6.dp)
+						) {
+							CoreListItemKind.entries.filter { it in setSupportedListKinds }.forEach { enumKind ->
+								FilterChip(
+									selected = enumListKind == enumKind,
+									onClick = {
+										enumListKind = enumKind
+										if (enumKind == CoreListItemKind.FOLDER_URI) {
+											boolPerDevice = true
+										}
+									},
+									label = { Text(enumKind.stringLabel) }
+								)
+							}
+						}
+
+						when (enumListKind) {
+							CoreListItemKind.GEOFENCE -> {
+								val listGeoTokens = remember(listAllTokens) {
+									listAllTokens.filter { it.enumType == TokenType.GEOFENCE }
+								}
+								if (listGeoTokens.isEmpty()) {
+									Text(
+										text = "Create one or more Geofence tokens first to group them here.",
+										style = MaterialTheme.typography.bodySmall,
+										color = MaterialTheme.colorScheme.onSurfaceVariant
+									)
+								} else {
+									Text(
+										text = "Select Geofence Tokens (${listItems.size} selected):",
+										style = MaterialTheme.typography.labelMedium
+									)
+									FlowRow(
+										horizontalArrangement = Arrangement.spacedBy(6.dp),
+										verticalArrangement = Arrangement.spacedBy(6.dp)
+									) {
+										listGeoTokens.forEach { objGeo ->
+											val boolSelected = objGeo.stringId in listItems
+											FilterChip(
+												selected = boolSelected,
+												onClick = {
+													listItems = if (boolSelected) {
+														listItems - objGeo.stringId
+													} else {
+														listItems + objGeo.stringId
+													}
+												},
+												label = { Text("${objGeo.stringDisplayName} (${objGeo.getPlaceholder()})") }
+											)
+										}
+									}
+								}
+							}
+
+							CoreListItemKind.FOLDER_URI -> {
+								OutlinedButton(
+									onClick = { objFolderTreeLauncher.launch(null) },
+									modifier = Modifier.fillMaxWidth()
+								) {
+									Icon(Icons.Default.FolderOpen, contentDescription = null)
+									Spacer(Modifier.width(8.dp))
+									Text("Add Folder")
+								}
+							}
+
+							CoreListItemKind.APP_PACKAGE -> {
+								if (listInstalledApps.isNotEmpty()) {
+									PlaceholderHintTextField(
+										stringValue = stringAppSearchQuery,
+										onValueChange = { stringAppSearchQuery = it },
+										stringLabel = "Search Installed Apps",
+										stringExamplePlaceholder = "e.g. Spotify, Xbox, Gmail",
+										modifier = Modifier.fillMaxWidth()
+									)
+									val listFilteredApps = remember(listInstalledApps, stringAppSearchQuery) {
+										val stringQ = stringAppSearchQuery.trim()
+										if (stringQ.isEmpty()) listInstalledApps.take(12)
+										else listInstalledApps.filter { (stringLabel, stringPkg) ->
+											stringLabel.contains(stringQ, ignoreCase = true) ||
+												stringPkg.contains(stringQ, ignoreCase = true)
+										}.take(16)
+									}
+									FlowRow(
+										horizontalArrangement = Arrangement.spacedBy(6.dp),
+										verticalArrangement = Arrangement.spacedBy(6.dp)
+									) {
+										listFilteredApps.forEach { (stringLabel, stringPkg) ->
+											val boolSelected = stringPkg in listItems
+											FilterChip(
+												selected = boolSelected,
+												onClick = {
+													listItems = if (boolSelected) {
+														listItems - stringPkg
+													} else {
+														listItems + stringPkg
+													}
+												},
+												label = { Text(stringLabel) }
+											)
+										}
+									}
+								}
+								Row(
+									modifier = Modifier.fillMaxWidth(),
+									horizontalArrangement = Arrangement.spacedBy(8.dp),
+									verticalAlignment = Alignment.CenterVertically
+								) {
+									PlaceholderHintTextField(
+										stringValue = stringNewListItem,
+										onValueChange = { stringNewListItem = it },
+										stringLabel = "Add Package Manually",
+										stringExamplePlaceholder = "com.example.app",
+										modifier = Modifier.weight(1f)
+									)
+									OutlinedButton(
+										onClick = {
+											val stringClean = stringNewListItem.trim()
+											if (stringClean.isNotEmpty() && stringClean !in listItems) {
+												listItems = listItems + stringClean
+												stringNewListItem = ""
+											}
+										}
+									) {
+										Text("Add")
+									}
+								}
+							}
+
+							CoreListItemKind.TEXT, CoreListItemKind.PHONE_NUMBER -> {
+								Row(
+									modifier = Modifier.fillMaxWidth(),
+									horizontalArrangement = Arrangement.spacedBy(8.dp),
+									verticalAlignment = Alignment.CenterVertically
+								) {
+									PlaceholderHintTextField(
+										stringValue = stringNewListItem,
+										onValueChange = { stringNewListItem = it },
+										stringLabel = if (enumListKind == CoreListItemKind.PHONE_NUMBER) {
+											"Add Phone Number"
+										} else {
+											"Add List Entry"
+										},
+										stringExamplePlaceholder = if (enumListKind == CoreListItemKind.PHONE_NUMBER) {
+											"+447700900123"
+										} else {
+											"Home-5G, Pixel Buds, urgent"
+										},
+										modifier = Modifier.weight(1f)
+									)
+									OutlinedButton(
+										onClick = {
+											val listSplit = stringNewListItem
+												.split(',')
+												.map { it.trim() }
+												.filter { it.isNotEmpty() && it !in listItems }
+											if (listSplit.isNotEmpty()) {
+												listItems = listItems + listSplit
+												stringNewListItem = ""
+											}
+										}
+									) {
+										Text("Add")
+									}
+								}
+							}
+						}
+
+						if (listItems.isNotEmpty() && enumListKind != CoreListItemKind.GEOFENCE) {
+							Text(
+								text = "Items (${listItems.size}):",
+								style = MaterialTheme.typography.labelMedium,
+								fontWeight = FontWeight.SemiBold
+							)
+							FlowRow(
+								horizontalArrangement = Arrangement.spacedBy(6.dp),
+								verticalArrangement = Arrangement.spacedBy(6.dp)
+							) {
+								listItems.forEach { stringItem ->
+									val stringDisplay = if (enumListKind == CoreListItemKind.APP_PACKAGE) {
+										listInstalledApps.find { it.second == stringItem }?.first ?: stringItem
+									} else if (enumListKind == CoreListItemKind.FOLDER_URI) {
+										Uri.decode(stringItem).substringAfterLast(':').ifBlank { stringItem }
+									} else {
+										stringItem
+									}
+									AssistChip(
+										onClick = { listItems = listItems - stringItem },
+										label = { Text(stringDisplay, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+										trailingIcon = {
+											Icon(
+												Icons.Default.Close,
+												contentDescription = "Remove",
+												modifier = Modifier.size(14.dp)
+											)
+										}
+									)
+								}
+							}
+						}
+					}
 				}
 			}
 		},
@@ -1120,7 +1377,9 @@ fun UserTokenEditDialog(
 								mapArguments = mapShareXArgs,
 								stringResponseUrlPath = stringShareXResponsePath.trim().ifBlank { "url" }
 							)
-						} else null
+						} else null,
+						enumListItemKind = if (enumType == TokenType.LIST) enumListKind else CoreListItemKind.TEXT,
+						listValues = if (enumType == TokenType.LIST) listItems else emptyList()
 					)
 					onSave(objSaved)
 				}

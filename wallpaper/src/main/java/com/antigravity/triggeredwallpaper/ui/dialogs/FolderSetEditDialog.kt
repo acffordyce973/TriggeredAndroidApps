@@ -63,6 +63,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.antigravity.triggeredcore.model.CoreListItemKind
+import com.antigravity.triggeredcore.model.TokenType
+import com.antigravity.triggeredwallpaper.data.WallpaperRepository
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -417,6 +421,27 @@ fun FolderSetEditDialog(
 										Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
 										Spacer(modifier = Modifier.width(4.dp))
 										Text("Scan Tree...")
+									}
+								}
+							}
+
+							val listAllTokens by WallpaperRepository.getInstance(context)
+								.flowUserTokens.collectAsStateWithLifecycle()
+							val listFolderListTokens = remember(listAllTokens) {
+								listAllTokens.filter { it.enumType == TokenType.LIST && it.enumListItemKind == CoreListItemKind.FOLDER_URI }
+							}
+							if (listFolderListTokens.isNotEmpty()) {
+								FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+									listFolderListTokens.forEach { objFolderTok ->
+										val stringPh = objFolderTok.getPlaceholder()
+										val boolAdded = stringPh in listUris
+										FilterChip(
+											selected = boolAdded,
+											onClick = {
+												if (!boolAdded) listUris = listUris + stringPh
+											},
+											label = { Text("+ $stringPh (${objFolderTok.listValues.size})") }
+										)
 									}
 								}
 							}
@@ -904,6 +929,11 @@ fun FolderSetEditDialog(
 								}
 
 								if (boolGeofenceEnabled) {
+									val listGeoTokens by WallpaperRepository.getInstance(context)
+										.flowUserTokens.collectAsStateWithLifecycle()
+									val listGeoGroups = remember(listGeoTokens) {
+										listGeoTokens.filter { it.enumType == TokenType.LIST && it.enumListItemKind == CoreListItemKind.GEOFENCE }
+									}
 									Text("Select Geofence Area:", style = MaterialTheme.typography.bodySmall)
 									FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 										FilterChip(
@@ -916,6 +946,14 @@ fun FolderSetEditDialog(
 												selected = stringSelectedGeofenceId == geo.stringId,
 												onClick = { stringSelectedGeofenceId = geo.stringId },
 												label = { Text(geo.stringName) }
+											)
+										}
+										listGeoGroups.forEach { objGroup ->
+											FilterChip(
+												selected = stringSelectedGeofenceId == objGroup.stringId ||
+													stringSelectedGeofenceId == objGroup.getPlaceholder(),
+												onClick = { stringSelectedGeofenceId = objGroup.stringId },
+												label = { Text("${objGroup.stringDisplayName} (${objGroup.getPlaceholder()})") }
 											)
 										}
 									}

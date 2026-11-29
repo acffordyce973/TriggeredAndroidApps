@@ -42,7 +42,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.antigravity.triggeredactions.engine.ContextTemplateEngine
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.antigravity.triggeredactions.data.ActionsRepository
 import com.antigravity.triggeredactions.model.AppRunningCheckMode
+import com.antigravity.triggeredcore.model.CoreListItemKind
+import com.antigravity.triggeredcore.model.TokenType
 import com.antigravity.triggeredactions.model.BatteryThresholdOperator
 import com.antigravity.triggeredactions.model.CallEventDirection
 import com.antigravity.triggeredactions.model.ChargingSourceFilter
@@ -211,6 +216,11 @@ fun TriggerEditorCard(
 
 			when (objTrigger) {
 				is SetTrigger.GeofenceTrigger -> {
+					val listGeoListTokens by ActionsRepository.getInstance(LocalContext.current)
+						.flowUserTokens.collectAsStateWithLifecycle()
+					val listGeoGroups = remember(listGeoListTokens) {
+						listGeoListTokens.filter { it.enumType == TokenType.LIST && it.enumListItemKind == CoreListItemKind.GEOFENCE }
+					}
 					Text("Location:", style = MaterialTheme.typography.labelMedium)
 					FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
 						FilterChip(
@@ -223,6 +233,14 @@ fun TriggerEditorCard(
 								selected = objTrigger.stringGeofenceId == objGeo.stringId,
 								onClick = { onUpdate(objTrigger.copy(stringGeofenceId = objGeo.stringId)) },
 								label = { Text(objGeo.stringName) }
+							)
+						}
+						listGeoGroups.forEach { objGroup ->
+							FilterChip(
+								selected = objTrigger.stringGeofenceId == objGroup.stringId ||
+									objTrigger.stringGeofenceId == objGroup.getPlaceholder(),
+								onClick = { onUpdate(objTrigger.copy(stringGeofenceId = objGroup.stringId)) },
+								label = { Text("${objGroup.stringDisplayName} (${objGroup.getPlaceholder()})") }
 							)
 						}
 					}
@@ -744,6 +762,11 @@ fun ConditionEditorCard(
 
 			when (objCondition) {
 				is SetCondition.GeofenceCondition -> {
+					val listGeoListTokens by ActionsRepository.getInstance(LocalContext.current)
+						.flowUserTokens.collectAsStateWithLifecycle()
+					val listGeoGroups = remember(listGeoListTokens) {
+						listGeoListTokens.filter { it.enumType == TokenType.LIST && it.enumListItemKind == CoreListItemKind.GEOFENCE }
+					}
 					Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 						FilterChip(
 							selected = objCondition.boolInside,
@@ -767,6 +790,14 @@ fun ConditionEditorCard(
 								selected = objCondition.stringGeofenceId == objGeo.stringId,
 								onClick = { onUpdate(objCondition.copy(stringGeofenceId = objGeo.stringId)) },
 								label = { Text(objGeo.stringName) }
+							)
+						}
+						listGeoGroups.forEach { objGroup ->
+							FilterChip(
+								selected = objCondition.stringGeofenceId == objGroup.stringId ||
+									objCondition.stringGeofenceId == objGroup.getPlaceholder(),
+								onClick = { onUpdate(objCondition.copy(stringGeofenceId = objGroup.stringId)) },
+								label = { Text("${objGroup.stringDisplayName} (${objGroup.getPlaceholder()})") }
 							)
 						}
 					}
@@ -1092,13 +1123,31 @@ private fun TextMatchEditorRow(
 		}
 	}
 	if (matchMode != TextMatchMode.ANY && matchMode != TextMatchMode.OTP_PRESET) {
+		val listAllTokens by ActionsRepository.getInstance(LocalContext.current)
+			.flowUserTokens.collectAsStateWithLifecycle()
+		val listTextListTokens = remember(listAllTokens) {
+			listAllTokens.filter { it.enumType == TokenType.LIST && it.enumListItemKind == CoreListItemKind.TEXT }
+		}
 		OutlinedTextField(
 			value = stringPattern,
 			onValueChange = { onChanged(matchMode, it) },
-			label = { Text("Pattern (${matchMode.name})") },
+			label = { Text("Pattern (${matchMode.name}) or {list_token}") },
 			singleLine = true,
 			modifier = Modifier.fillMaxWidth()
 		)
+		if (listTextListTokens.isNotEmpty()) {
+			FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+				listTextListTokens.forEach { objListTok ->
+					FilterChip(
+						selected = stringPattern.contains(objListTok.getPlaceholder(), ignoreCase = true),
+						onClick = {
+							onChanged(matchMode, appendPackageToCsv(stringPattern, objListTok.getPlaceholder()))
+						},
+						label = { Text("+ ${objListTok.getPlaceholder()}", style = MaterialTheme.typography.labelSmall) }
+					)
+				}
+			}
+		}
 	}
 }
 
@@ -1147,6 +1196,11 @@ private fun ExcludedAppsEditorRow(
 	onPickExcludeApp: () -> Unit,
 	onChanged: (String) -> Unit
 ) {
+	val listAllTokens by ActionsRepository.getInstance(LocalContext.current)
+		.flowUserTokens.collectAsStateWithLifecycle()
+	val listAppListTokens = remember(listAllTokens) {
+		listAllTokens.filter { it.enumType == TokenType.LIST && it.enumListItemKind == CoreListItemKind.APP_PACKAGE }
+	}
 	val listExcluded = remember(stringExcludedCsv) {
 		stringExcludedCsv
 			.split(',', ';')
@@ -1157,11 +1211,28 @@ private fun ExcludedAppsEditorRow(
 		OutlinedTextField(
 			value = stringExcludedCsv,
 			onValueChange = onChanged,
-			label = { Text("Excluded Apps (comma-separated, e.g. com.discord)") },
+			label = { Text("Excluded Apps or {list_token} (e.g. {otp_excluded_apps})") },
 			singleLine = true,
 			modifier = Modifier.weight(1f)
 		)
 		OutlinedButton(onClick = onPickExcludeApp) { Text("Exclude App") }
+	}
+	if (listAppListTokens.isNotEmpty()) {
+		FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			listAppListTokens.forEach { objListTok ->
+				val stringPh = objListTok.getPlaceholder()
+				val boolIncluded = listExcluded.any { it.equals(stringPh, ignoreCase = true) }
+				FilterChip(
+					selected = boolIncluded,
+					onClick = {
+						if (!boolIncluded) {
+							onChanged(appendPackageToCsv(stringExcludedCsv, stringPh))
+						}
+					},
+					label = { Text("+ $stringPh (${objListTok.listValues.size})", style = MaterialTheme.typography.labelSmall) }
+				)
+			}
+		}
 	}
 	if (listExcluded.isNotEmpty()) {
 		FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

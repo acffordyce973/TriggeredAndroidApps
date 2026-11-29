@@ -440,7 +440,8 @@ class WallpaperRepository private constructor(private val appContext: Context) {
 		}
 
 		val listFound = mutableListOf<ImageItem>()
-		for (stringUri in objSet.listFolderUris) {
+		val listResolvedFolderUris = TokenKeyHelper.expandListEntries(objSet.listFolderUris, _flowUserTokens.value)
+		for (stringUri in listResolvedFolderUris) {
 			val listFolderImages = ImageScanner.scanFolderImages(appContext, stringUri)
 			listFound.addAll(listFolderImages)
 		}

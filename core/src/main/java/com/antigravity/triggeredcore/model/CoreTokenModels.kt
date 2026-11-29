@@ -17,7 +17,20 @@ enum class TokenType(val stringLabel: String, val stringDescription: String) {
 	SOUND("Sound", "System ringtone or local audio file reusable in Play Sound actions (e.g. {alert_chime})."),
 	WEBHOOK("Webhook", "Discord or generic HTTP REST endpoint reusable in Send Webhook actions."),
 	SHAREX("ShareX", "ShareX (.sxcu) upload endpoint reusable in ShareX Upload actions."),
-	FILE_PATH("File Path", "Device directory or file path reusable in file upload actions and templates.")
+	FILE_PATH("File Path", "Device directory or file path reusable in file upload actions and templates."),
+	LIST("List / Array", "Reusable list of apps, geofences, phone numbers, SSIDs, keywords, or folders (e.g. {otp_excluded_apps}).")
+}
+
+/**
+ * Element hint for a [TokenType.LIST] token so the Tokens editor can show specialized pickers.
+ */
+@Serializable
+enum class CoreListItemKind(val stringLabel: String) {
+	TEXT("Text / SSID / BT / Keywords"),
+	APP_PACKAGE("Installed Apps"),
+	PHONE_NUMBER("Phone Numbers"),
+	GEOFENCE("Geofence Locations"),
+	FOLDER_URI("Wallpaper Folders")
 }
 
 /**
@@ -154,7 +167,9 @@ data class UserToken(
 	val objGeofence: CoreGeofenceData? = null,
 	val objSound: CoreSoundData? = null,
 	val objWebhook: CoreWebhookData? = null,
-	val objShareX: CoreShareXData? = null
+	val objShareX: CoreShareXData? = null,
+	val enumListItemKind: CoreListItemKind = CoreListItemKind.TEXT,
+	val listValues: List<String> = emptyList()
 ) {
 	/**
 	 * Returns the `{key}` token placeholder string for this token.
@@ -202,6 +217,16 @@ data class UserToken(
 				val objSx = objShareX ?: return TokenKeyHelper.UNDEFINED_PLACEHOLDER
 				"${objSx.enumMethod.name} ${objSx.stringRequestUrl.ifBlank { "(no URL)" }}"
 			}
+			TokenType.LIST -> {
+				val intCount = listValues.size
+				if (intCount == 0) {
+					"${enumListItemKind.stringLabel}: (empty list)"
+				} else {
+					val stringPreview = listValues.take(3).joinToString(", ")
+					val stringMore = if (intCount > 3) " +${intCount - 3} more" else ""
+					"${enumListItemKind.stringLabel} ($intCount): $stringPreview$stringMore"
+				}
+			}
 		}
 	}
 
@@ -216,7 +241,8 @@ data class UserToken(
 		objGeofence = if (enumType == TokenType.GEOFENCE) CoreGeofenceData() else null,
 		objSound = if (enumType == TokenType.SOUND) CoreSoundData() else null,
 		objWebhook = if (enumType == TokenType.WEBHOOK) CoreWebhookData() else null,
-		objShareX = if (enumType == TokenType.SHAREX) CoreShareXData() else null
+		objShareX = if (enumType == TokenType.SHAREX) CoreShareXData() else null,
+		listValues = emptyList()
 	)
 }
 
@@ -334,6 +360,8 @@ object TokenKeyHelper {
 					mapResolved["$stringKey.lat"] = UNDEFINED_PLACEHOLDER
 					mapResolved["$stringKey.lng"] = UNDEFINED_PLACEHOLDER
 					mapResolved["$stringKey.radius"] = UNDEFINED_PLACEHOLDER
+				} else if (objToken.enumType == TokenType.LIST) {
+					mapResolved["$stringKey.count"] = "0"
 				}
 				continue
 			}
@@ -366,9 +394,115 @@ object TokenKeyHelper {
 						?.ifBlank { objToken.stringDisplayName }
 						?: objToken.stringDisplayName
 				}
+				TokenType.LIST -> {
+					mapResolved[stringKey] = objToken.listValues.joinToString(", ")
+					mapResolved["$stringKey.count"] = objToken.listValues.size.toString()
+				}
 			}
 		}
 		return mapResolved
+	}
+
+	/**
+	 * Expands a list of raw entries (such as excluded app packages or folder URIs) by replacing any
+	 * `{token_key}` placeholder with the elements of the matching defined [UserToken].
+	 *
+	 * @param listRawEntries Raw list containing literal values and/or `{token_key}` references.
+	 * @param listTokens All configured [UserToken]s.
+	 * @return Deduplicated flattened list of resolved string values.
+	 */
+	fun expandListEntries(
+		listRawEntries: List<String>,
+		listTokens: List<UserToken>
+	): List<String> {
+		if (listRawEntries.isEmpty()) return emptyList()
+		val mapByKey = listTokens.associateBy { normalizeTokenKey(it.stringKey) }
+		val setExpanded = linkedSetOf<String>()
+
+		for (stringRaw in listRawEntries) {
+			val stringTrimmed = stringRaw.trim()
+			if (stringTrimmed.isEmpty()) continue
+			if (stringTrimmed.startsWith("{") && stringTrimmed.endsWith("}") && stringTrimmed.length > 2) {
+				val stringKey = normalizeTokenKey(stringTrimmed.substring(1, stringTrimmed.length - 1))
+				val objTok = mapByKey[stringKey]
+				if (objTok != null && !objTok.boolIsUndefined) {
+					when (objTok.enumType) {
+						TokenType.LIST -> objTok.listValues
+							.map { it.trim() }
+							.filter { it.isNotEmpty() }
+							.forEach { setExpanded.add(it) }
+						TokenType.TEXT, TokenType.NUMBER, TokenType.FILE_PATH -> {
+							if (objTok.stringTextValue.isNotBlank()) setExpanded.add(objTok.stringTextValue.trim())
+						}
+						TokenType.GEOFENCE -> setExpanded.add(objTok.stringId)
+						else -> Unit
+					}
+				}
+			} else {
+				setExpanded.add(stringTrimmed)
+			}
+		}
+		return setExpanded.toList()
+	}
+
+	/**
+	 * Splits a comma-separated pattern string (e.g. Wi-Fi SSIDs, Bluetooth devices, phone numbers, keywords)
+	 * and expands any `{token_key}` references into their resolved list items.
+	 *
+	 * @param stringRaw Raw comma-separated text or single `{token_key}`.
+	 * @param listTokens All configured [UserToken]s.
+	 * @return Flattened list of non-empty terms.
+	 */
+	fun expandCommaOrTokenPattern(
+		stringRaw: String,
+		listTokens: List<UserToken>
+	): List<String> {
+		if (stringRaw.isBlank()) return emptyList()
+		val listParts = stringRaw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+		return expandListEntries(listParts, listTokens)
+	}
+
+	/**
+	 * Resolves a Geofence selection ID that may either be a direct Geofence ID, a `{geofence_list}` placeholder,
+	 * or the `stringId` of a [TokenType.LIST] token with [CoreListItemKind.GEOFENCE].
+	 *
+	 * @param stringSelection Raw geofence ID or `{token_key}`.
+	 * @param listTokens All configured [UserToken]s.
+	 * @return Set of resolved concrete Geofence IDs.
+	 */
+	fun expandGeofenceSelection(
+		stringSelection: String,
+		listTokens: List<UserToken>
+	): Set<String> {
+		val stringTrimmed = stringSelection.trim()
+		if (stringTrimmed.isEmpty()) return emptySet()
+
+		val objById = listTokens.find { it.stringId == stringTrimmed }
+		if (objById != null) {
+			return when {
+				objById.boolIsUndefined -> emptySet()
+				objById.enumType == TokenType.GEOFENCE -> setOf(objById.stringId)
+				objById.enumType == TokenType.LIST && objById.enumListItemKind == CoreListItemKind.GEOFENCE ->
+					objById.listValues.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+				else -> setOf(stringTrimmed)
+			}
+		}
+
+		if (stringTrimmed.startsWith("{") && stringTrimmed.endsWith("}") && stringTrimmed.length > 2) {
+			val stringKey = normalizeTokenKey(stringTrimmed.substring(1, stringTrimmed.length - 1))
+			val objByKey = listTokens.find { normalizeTokenKey(it.stringKey) == stringKey }
+			if (objByKey != null && !objByKey.boolIsUndefined) {
+				return when {
+					objByKey.enumType == TokenType.GEOFENCE -> setOf(objByKey.stringId)
+					objByKey.enumType == TokenType.LIST && objByKey.enumListItemKind == CoreListItemKind.GEOFENCE ->
+						objByKey.listValues.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+					else -> emptySet()
+				}
+			}
+			return emptySet()
+		}
+
+		return setOf(stringTrimmed)
 	}
 
 	/**

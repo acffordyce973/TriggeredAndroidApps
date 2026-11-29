@@ -12,6 +12,8 @@ import com.antigravity.triggeredactions.model.GeofenceArea
 import com.antigravity.triggeredactions.model.SetCondition
 import com.antigravity.triggeredactions.model.SetTrigger
 import com.antigravity.triggeredactions.receiver.GeofenceBroadcastReceiver
+import com.antigravity.triggeredcore.model.TokenKeyHelper
+import com.antigravity.triggeredcore.model.UserToken
 import com.google.android.gms.location.Geofence
 import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationServices
@@ -51,7 +53,8 @@ object ActionGeofenceScheduler {
 		objContext: Context,
 		listGeofences: List<GeofenceArea>,
 		listActionSets: List<ActionSet>,
-		boolMasterEnabled: Boolean = true
+		boolMasterEnabled: Boolean = true,
+		listUserTokens: List<UserToken> = emptyList()
 	) {
 		if (!boolMasterEnabled || !DeviceStateCollector.hasForegroundLocationPermission(objContext)) {
 			removeAllGeofences(objContext)
@@ -66,14 +69,14 @@ object ActionGeofenceScheduler {
 				if (it.stringGeofenceId.isBlank()) {
 					boolReferencesAnyGeofence = true
 				} else {
-					setReferencedIds.add(it.stringGeofenceId)
+					setReferencedIds.addAll(TokenKeyHelper.expandGeofenceSelection(it.stringGeofenceId, listUserTokens))
 				}
 			}
 			objSet.listConditions.filterIsInstance<SetCondition.GeofenceCondition>().forEach {
 				if (it.stringGeofenceId.isBlank()) {
 					boolReferencesAnyGeofence = true
 				} else {
-					setReferencedIds.add(it.stringGeofenceId)
+					setReferencedIds.addAll(TokenKeyHelper.expandGeofenceSelection(it.stringGeofenceId, listUserTokens))
 				}
 			}
 		}

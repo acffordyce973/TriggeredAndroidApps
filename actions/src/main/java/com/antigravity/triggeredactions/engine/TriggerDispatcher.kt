@@ -18,6 +18,8 @@ import com.antigravity.triggeredactions.model.SetTrigger
 import com.antigravity.triggeredactions.model.TextMatchMode
 import com.antigravity.triggeredactions.model.TriggerEventContext
 import com.antigravity.triggeredactions.service.TriggeredExecutionService
+import com.antigravity.triggeredcore.model.TokenKeyHelper
+import com.antigravity.triggeredcore.model.UserToken
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -169,7 +171,8 @@ object TriggerDispatcher {
 					objState = objState,
 					listGeofences = listGeofences,
 					objEventContext = objMatchedContext,
-					boolIgnoreUnsupported = objSettings.boolIgnoreUnsupportedConditions
+					boolIgnoreUnsupported = objSettings.boolIgnoreUnsupportedConditions,
+					listUserTokens = objRepo.flowUserTokens.value
 				)
 
 				if (boolConditionsMet) {
@@ -200,9 +203,11 @@ object TriggerDispatcher {
 				stringTriggerFilter = stringTransition,
 				stringGeofenceId = stringGeoId
 			)
+			val listUserTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
 			dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
 				if (objTrigger is SetTrigger.GeofenceTrigger &&
-					(objTrigger.stringGeofenceId.isBlank() || objTrigger.stringGeofenceId == stringGeoId)
+					(objTrigger.stringGeofenceId.isBlank() ||
+						stringGeoId in TokenKeyHelper.expandGeofenceSelection(objTrigger.stringGeofenceId, listUserTokens))
 				) {
 					val boolDirMatch = when (objTrigger.transitionMode) {
 						GeofenceTransitionMode.ENTER -> boolEntered
@@ -354,12 +359,14 @@ object TriggerDispatcher {
 			stringTriggerTitle = stringSsid,
 			stringWifiSsid = stringSsid
 		)
+		val listUserTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
 		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
 			if (objTrigger is SetTrigger.WifiTrigger && objTrigger.boolOnConnected == boolConnected) {
 				val objMatch = ContextTemplateEngine.evaluateTextMatch(
 					stringSsid,
 					objTrigger.ssidMatchMode,
-					objTrigger.stringSsidFilter
+					objTrigger.stringSsidFilter,
+					listUserTokens
 				)
 				if (objMatch.boolMatched) objCtx.copy(stringMatchedValue = objMatch.stringPrimaryMatch.ifBlank { stringSsid }) else null
 			} else null
@@ -405,17 +412,20 @@ object TriggerDispatcher {
 			stringTriggerTitle = stringDisplay,
 			stringTriggerSource = stringDeviceMac
 		)
+		val listUserTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
 		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
 			if (objTrigger is SetTrigger.BluetoothTrigger && objTrigger.boolOnConnected == boolConnected) {
 				val objNameMatch = ContextTemplateEngine.evaluateTextMatch(
 					stringDeviceName,
 					objTrigger.deviceMatchMode,
-					objTrigger.stringDeviceNameOrMac
+					objTrigger.stringDeviceNameOrMac,
+					listUserTokens
 				)
 				val objMacMatch = ContextTemplateEngine.evaluateTextMatch(
 					stringDeviceMac,
 					objTrigger.deviceMatchMode,
-					objTrigger.stringDeviceNameOrMac
+					objTrigger.stringDeviceNameOrMac,
+					listUserTokens
 				)
 				if (objNameMatch.boolMatched || objMacMatch.boolMatched) objCtx else null
 			} else null
@@ -443,6 +453,7 @@ object TriggerDispatcher {
 			stringTriggerText = stringArtist,
 			stringTriggerSource = stringPackage
 		)
+		val listUserTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
 		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
 			if (objTrigger is SetTrigger.MediaPlaybackTrigger) {
 				val boolStateOk = if (boolIsTrackChangeOnly) {
@@ -451,14 +462,16 @@ object TriggerDispatcher {
 					objTrigger.boolOnPlaybackStarted == boolPlaybackActive
 				}
 				if (!boolStateOk) return@dispatchEvent null
-				if (objTrigger.stringAppPackage.isNotBlank() && objTrigger.stringAppPackage != stringPackage) {
+				val listAllowedMediaPkgs = TokenKeyHelper.expandCommaOrTokenPattern(objTrigger.stringAppPackage, listUserTokens)
+				if (listAllowedMediaPkgs.isNotEmpty() && !listAllowedMediaPkgs.any { it.equals(stringPackage, ignoreCase = true) }) {
 					return@dispatchEvent null
 				}
 				val stringCombinedMeta = "$stringTitle $stringArtist".trim()
 				val objMatch = ContextTemplateEngine.evaluateTextMatch(
 					stringCombinedMeta,
 					objTrigger.textMatchMode,
-					objTrigger.stringTrackOrArtistFilter
+					objTrigger.stringTrackOrArtistFilter,
+					listUserTokens
 				)
 				if (objMatch.boolMatched) {
 					objCtx.copy(
@@ -535,6 +548,7 @@ object TriggerDispatcher {
 			boolIsInContacts = boolInContacts,
 			boolIsStarredContact = boolIsStarred
 		)
+		val listUserTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
 		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
 			if (objTrigger is SetTrigger.MissedCallTrigger) {
 				val boolSubTypeOk = when (objTrigger.missedCallFilter) {
@@ -547,7 +561,8 @@ object TriggerDispatcher {
 						stringPhoneNumber,
 						boolInContacts,
 						boolIsStarred,
-						objTrigger.stringNumberOrRegex
+						objTrigger.stringNumberOrRegex,
+						listUserTokens
 					)
 				) objCtx else null
 			} else null
@@ -578,6 +593,7 @@ object TriggerDispatcher {
 			boolIsInContacts = boolInContacts,
 			boolIsStarredContact = boolIsStarred
 		)
+		val listUserTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
 		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
 			if (objTrigger is SetTrigger.OngoingCallTrigger) {
 				val boolDirMatch = when (objTrigger.callDirection) {
@@ -590,7 +606,8 @@ object TriggerDispatcher {
 						stringPhoneNumber,
 						boolInContacts,
 						boolIsStarred,
-						objTrigger.stringNumberOrRegex
+						objTrigger.stringNumberOrRegex,
+						listUserTokens
 					)
 				) objCtx else null
 			} else null
@@ -626,6 +643,7 @@ object TriggerDispatcher {
 			boolIsInContacts = boolInContacts,
 			boolIsStarredContact = boolIsStarred
 		)
+		val listUserTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
 		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
 			if (objTrigger is SetTrigger.SmsReceivedTrigger) {
 				val boolSenderOk = ContextTemplateEngine.matchesContactFilter(
@@ -633,13 +651,15 @@ object TriggerDispatcher {
 					stringSender,
 					boolInContacts,
 					boolIsStarred,
-					objTrigger.stringSenderFilter
+					objTrigger.stringSenderFilter,
+					listUserTokens
 				)
 				if (!boolSenderOk) return@dispatchEvent null
 				val objBodyMatch = ContextTemplateEngine.evaluateTextMatch(
 					stringBody,
 					objTrigger.bodyMatchMode,
-					objTrigger.stringBodyPattern
+					objTrigger.stringBodyPattern,
+					listUserTokens
 				)
 				if (objBodyMatch.boolMatched) {
 					objCtx.copy(
@@ -673,13 +693,14 @@ object TriggerDispatcher {
 			stringTriggerText = stringBody,
 			stringTriggerSource = stringPackage
 		)
+		val listUserTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
 		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
 			if (objTrigger is SetTrigger.NotificationReceivedTrigger) {
 				if (objTrigger.boolIgnoreOngoing && boolIsOngoing) return@dispatchEvent null
 				if (objTrigger.boolIgnoreGroupSummary && boolIsGroupSummary) return@dispatchEvent null
-				if (isPackageExcluded(stringPackage, objTrigger.stringExcludedPackages)) return@dispatchEvent null
+				if (isPackageExcluded(stringPackage, objTrigger.stringExcludedPackages, listUserTokens)) return@dispatchEvent null
 				if (objTrigger.stringPackageFilter.isNotBlank()) {
-					val listAllowed = objTrigger.stringPackageFilter.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+					val listAllowed = TokenKeyHelper.expandCommaOrTokenPattern(objTrigger.stringPackageFilter, listUserTokens)
 					if (listAllowed.isNotEmpty() && !listAllowed.any { it.equals(stringPackage, ignoreCase = true) }) {
 						return@dispatchEvent null
 					}
@@ -687,7 +708,8 @@ object TriggerDispatcher {
 				val objTitleMatch = ContextTemplateEngine.evaluateTextMatch(
 					stringTitle,
 					objTrigger.titleMatchMode,
-					objTrigger.stringTitlePattern
+					objTrigger.stringTitlePattern,
+					listUserTokens
 				)
 				if (!objTitleMatch.boolMatched) return@dispatchEvent null
 
@@ -699,7 +721,8 @@ object TriggerDispatcher {
 				val objBodyMatch = ContextTemplateEngine.evaluateTextMatch(
 					stringCombinedBody,
 					objTrigger.bodyMatchMode,
-					objTrigger.stringBodyPattern
+					objTrigger.stringBodyPattern,
+					listUserTokens
 				)
 				if (objBodyMatch.boolMatched) {
 					val stringPrimary = objBodyMatch.stringPrimaryMatch.ifBlank { objTitleMatch.stringPrimaryMatch }
@@ -733,14 +756,15 @@ object TriggerDispatcher {
 			stringTriggerText = stringBody,
 			stringTriggerSource = stringPackage
 		)
+		val listUserTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
 		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
 			if (objTrigger is SetTrigger.NotificationDismissedTrigger) {
 				if (objTrigger.dismissReason != NotificationDismissReason.ANY && objTrigger.dismissReason != dismissReason) {
 					return@dispatchEvent null
 				}
-				if (isPackageExcluded(stringPackage, objTrigger.stringExcludedPackages)) return@dispatchEvent null
+				if (isPackageExcluded(stringPackage, objTrigger.stringExcludedPackages, listUserTokens)) return@dispatchEvent null
 				if (objTrigger.stringPackageFilter.isNotBlank()) {
-					val listAllowed = objTrigger.stringPackageFilter.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+					val listAllowed = TokenKeyHelper.expandCommaOrTokenPattern(objTrigger.stringPackageFilter, listUserTokens)
 					if (listAllowed.isNotEmpty() && !listAllowed.any { it.equals(stringPackage, ignoreCase = true) }) {
 						return@dispatchEvent null
 					}
@@ -748,14 +772,16 @@ object TriggerDispatcher {
 				val objTitleMatch = ContextTemplateEngine.evaluateTextMatch(
 					stringTitle,
 					objTrigger.titleMatchMode,
-					objTrigger.stringTitlePattern
+					objTrigger.stringTitlePattern,
+					listUserTokens
 				)
 				if (!objTitleMatch.boolMatched) return@dispatchEvent null
 
 				val objBodyMatch = ContextTemplateEngine.evaluateTextMatch(
 					stringBody,
 					objTrigger.bodyMatchMode,
-					objTrigger.stringBodyPattern
+					objTrigger.stringBodyPattern,
+					listUserTokens
 				)
 				if (objBodyMatch.boolMatched) {
 					objCtx.copy(
@@ -822,12 +848,21 @@ object TriggerDispatcher {
 	 * @param stringExcludedCsv Comma-, semicolon-, or newline-separated package names to ignore.
 	 * @return True if [stringPackage] is excluded.
 	 */
-	internal fun isPackageExcluded(stringPackage: String, stringExcludedCsv: String): Boolean {
+	internal fun isPackageExcluded(
+		stringPackage: String,
+		stringExcludedCsv: String,
+		listUserTokens: List<UserToken> = emptyList()
+	): Boolean {
 		if (stringExcludedCsv.isBlank()) return false
-		return stringExcludedCsv
+		val listRaw = stringExcludedCsv
 			.split(',', ';', '\n')
 			.map { it.trim() }
 			.filter { it.isNotEmpty() }
-			.any { it.equals(stringPackage, ignoreCase = true) }
+		val listExpanded = if (listUserTokens.isNotEmpty()) {
+			TokenKeyHelper.expandListEntries(listRaw, listUserTokens)
+		} else {
+			listRaw
+		}
+		return listExpanded.any { it.equals(stringPackage, ignoreCase = true) }
 	}
 }

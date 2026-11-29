@@ -108,6 +108,16 @@ fun TokenReferenceDialog(
 						stringExampleOutput = if (objTok.boolIsUndefined) "[undefined]" else (objTok.objGeofence?.doubleLongitude?.toString() ?: "0.0")
 					)
 				)
+			} else if (objTok.enumType == TokenType.LIST) {
+				listOf(
+					objPrimary,
+					TokenDocEntry(
+						stringCategory = "Custom Tokens (Your Variables)",
+						stringToken = "{${objTok.stringKey}.count}",
+						stringDescription = "Item count in ${objTok.stringDisplayName}",
+						stringExampleOutput = if (objTok.boolIsUndefined) "0" else objTok.listValues.size.toString()
+					)
+				)
 			} else {
 				listOf(objPrimary)
 			}
