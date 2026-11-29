@@ -75,7 +75,9 @@ jobs:
           fi
 
       - name: Run Unit Tests
-        run: ./gradlew :core:testDebugUnitTest :actions:testDebugUnitTest :wallpaper:testDebugUnitTest
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :core:testDebugUnitTest :actions:testDebugUnitTest :wallpaper:testDebugUnitTest
 
       - name: Build Triggered Device Actions Release APK
         if: steps.targets.outputs.build_actions == 'true'
