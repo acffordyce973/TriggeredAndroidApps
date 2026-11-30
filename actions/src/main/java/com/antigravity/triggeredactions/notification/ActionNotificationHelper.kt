@@ -144,6 +144,25 @@ object ActionNotificationHelper {
 	}
 
 	/**
+	 * Resolves an optional user-specified Notification ID key into a deterministic Android notification ID
+	 * safe from colliding with internal service IDs (`4101`, `4102`), or returns a unique timestamp ID when blank.
+	 *
+	 * @param stringNotificationIdKey Optional rendered ID/tag string (e.g. `"device_mode"` or `"1001"`).
+	 * @return Positive Android notification ID (`>= 10_000` for custom keys, `>= 5_000` for unique IDs).
+	 */
+	fun resolveNotificationId(stringNotificationIdKey: String): Int {
+		val stringTrimmed = stringNotificationIdKey.trim()
+		if (stringTrimmed.isEmpty()) {
+			return (System.currentTimeMillis() and 0x7FFFFFFF).toInt().coerceAtLeast(5000)
+		}
+		val intParsed = stringTrimmed.toIntOrNull()
+		if (intParsed != null && intParsed >= 10_000) {
+			return intParsed
+		}
+		return (stringTrimmed.hashCode() and 0x3FFFFFFF) + 10_000
+	}
+
+	/**
 	 * Posts a user-configured notification from [com.antigravity.triggeredactions.model.SetAction.SendNotificationAction].
 	 *
 	 * @param objContext Android context.
@@ -152,6 +171,7 @@ object ActionNotificationHelper {
 	 * @param boolHighPriority True for heads-up high importance channel.
 	 * @param stringCopyValue Optional extracted `{match}` / URL text to attach as a one-tap Copy action button.
 	 * @param stringTapTarget Optional URL or package name to open when tapped.
+	 * @param stringNotificationIdKey Optional notification ID/tag key — matching keys overwrite the previous notification in-place.
 	 */
 	@SuppressLint("MissingPermission")
 	fun postUserActionNotification(
@@ -160,7 +180,8 @@ object ActionNotificationHelper {
 		stringMessage: String,
 		boolHighPriority: Boolean,
 		stringCopyValue: String = "",
-		stringTapTarget: String = ""
+		stringTapTarget: String = "",
+		stringNotificationIdKey: String = ""
 	) {
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
 			ContextCompat.checkSelfPermission(objContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -170,7 +191,7 @@ object ActionNotificationHelper {
 
 		ensureChannelsCreated(objContext)
 		val stringChannelId = if (boolHighPriority) CHANNEL_USER_HIGH_ID else CHANNEL_USER_DEFAULT_ID
-		val intNotifId = (System.currentTimeMillis() and 0x7FFFFFFF).toInt().coerceAtLeast(5000)
+		val intNotifId = resolveNotificationId(stringNotificationIdKey)
 
 		val intentTap = when {
 			stringTapTarget.startsWith("http://", ignoreCase = true) ||

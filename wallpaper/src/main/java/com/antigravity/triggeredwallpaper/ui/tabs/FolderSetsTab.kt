@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -44,6 +45,7 @@ import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +78,7 @@ fun FolderSetsTab(
 ) {
 	var boolShowEditDialog by remember { mutableStateOf(false) }
 	var objEditingSet by remember { mutableStateOf<FolderSet?>(null) }
+	var objConfirmDeleteSet by remember { mutableStateOf<FolderSet?>(null) }
 	var stringSearchQuery by remember { mutableStateOf("") }
 	var stringSelectedFilter by remember { mutableStateOf("All") }
 
@@ -281,7 +284,7 @@ fun FolderSetsTab(
 								onDuplicateSet(objSet)
 							},
 							onDelete = {
-								onDeleteSet(objSet.stringId)
+								objConfirmDeleteSet = objSet
 							},
 							onToggleEnabled = { boolEnabled ->
 								onToggleSetEnabled(objSet, boolEnabled)
@@ -305,6 +308,31 @@ fun FolderSetsTab(
 				boolShowEditDialog = false
 			},
 			onAddFolderUri = onAddFolderUri
+		)
+	}
+
+	objConfirmDeleteSet?.let { objTarget ->
+		AlertDialog(
+			onDismissRequest = { objConfirmDeleteSet = null },
+			title = { Text("Delete \"${objTarget.stringName}\"?") },
+			text = {
+				Text("Are you sure you want to delete this wallpaper folder set? This action cannot be undone.")
+			},
+			confirmButton = {
+				TextButton(
+					onClick = {
+						onDeleteSet(objTarget.stringId)
+						objConfirmDeleteSet = null
+					}
+				) {
+					Text("Delete", color = MaterialTheme.colorScheme.error)
+				}
+			},
+			dismissButton = {
+				TextButton(onClick = { objConfirmDeleteSet = null }) {
+					Text("Cancel")
+				}
+			}
 		)
 	}
 }

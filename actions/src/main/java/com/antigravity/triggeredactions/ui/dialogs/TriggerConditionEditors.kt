@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -42,12 +43,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.antigravity.triggeredactions.engine.ContextTemplateEngine
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.antigravity.triggeredactions.data.ActionsRepository
 import com.antigravity.triggeredactions.model.AppRunningCheckMode
 import com.antigravity.triggeredcore.model.CoreListItemKind
+import com.antigravity.triggeredcore.model.TokenKeyHelper
 import com.antigravity.triggeredcore.model.TokenType
+import com.antigravity.triggeredcore.model.UserToken
 import com.antigravity.triggeredactions.model.BatteryThresholdOperator
 import com.antigravity.triggeredactions.model.CallEventDirection
 import com.antigravity.triggeredactions.model.ChargingSourceFilter
@@ -186,6 +188,7 @@ fun TriggerEditorCard(
 	onDelete: () -> Unit
 ) {
 	val objContext = LocalContext.current
+	val listAllUserTokens by ActionsRepository.getInstance(objContext).flowUserTokens.collectAsStateWithLifecycle()
 	var boolShowAppPicker by remember { mutableStateOf(false) }
 	var boolShowExcludeAppPicker by remember { mutableStateOf(false) }
 	var boolShowBtPicker by remember { mutableStateOf(false) }
@@ -204,7 +207,7 @@ fun TriggerEditorCard(
 				verticalAlignment = Alignment.CenterVertically
 			) {
 				Text(
-					text = ContextTemplateEngine.getTriggerSummary(objTrigger, listGeofences),
+					text = ContextTemplateEngine.getTriggerSummary(objTrigger, listGeofences, listAllUserTokens),
 					style = MaterialTheme.typography.titleSmall,
 					fontWeight = FontWeight.Bold,
 					modifier = Modifier.weight(1f)
@@ -281,18 +284,64 @@ fun TriggerEditorCard(
 							modifier = Modifier.fillMaxWidth()
 						)
 					} else {
-						OutlinedButton(
-							onClick = {
-								TimePickerDialog(
-									objContext,
-									{ _, intH, intM -> onUpdate(objTrigger.copy(intHour = intH, intMinute = intM)) },
-									objTrigger.intHour,
-									objTrigger.intMinute,
-									true
-								).show()
-							}
+						var boolShowTimeTokenPicker by remember { mutableStateOf(false) }
+						val pairResolved = if (objTrigger.stringTimeToken.isNotBlank()) {
+							TokenKeyHelper.resolveTimeToken(objTrigger.stringTimeToken, listAllUserTokens)
+						} else null
+
+						Row(
+							modifier = Modifier.fillMaxWidth(),
+							horizontalArrangement = Arrangement.spacedBy(8.dp),
+							verticalAlignment = Alignment.CenterVertically
 						) {
-							Text(String.format(Locale.US, "Pick Time: %02d:%02d", objTrigger.intHour, objTrigger.intMinute))
+							OutlinedButton(
+								onClick = {
+									TimePickerDialog(
+										objContext,
+										{ _, intH, intM ->
+											onUpdate(objTrigger.copy(intHour = intH, intMinute = intM, stringTimeToken = ""))
+										},
+										pairResolved?.first ?: objTrigger.intHour,
+										pairResolved?.second ?: objTrigger.intMinute,
+										true
+									).show()
+								},
+								modifier = Modifier.weight(1f)
+							) {
+								Text(
+									if (objTrigger.stringTimeToken.isNotBlank()) {
+										val stringSuffix = if (pairResolved != null) {
+											String.format(Locale.US, " (%02d:%02d)", pairResolved.first, pairResolved.second)
+										} else {
+											" (${TokenKeyHelper.UNDEFINED_PLACEHOLDER})"
+										}
+										"Time: ${objTrigger.stringTimeToken}$stringSuffix"
+									} else {
+										String.format(Locale.US, "Pick Time: %02d:%02d", objTrigger.intHour, objTrigger.intMinute)
+									}
+								)
+							}
+							OutlinedButton(onClick = { boolShowTimeTokenPicker = true }) {
+								Text("Token")
+							}
+						}
+						if (objTrigger.stringTimeToken.isNotBlank() && pairResolved == null) {
+							Text(
+								text = "Warning: ${objTrigger.stringTimeToken} is ${TokenKeyHelper.UNDEFINED_PLACEHOLDER} on this device. Configure it in the Tokens tab.",
+								style = MaterialTheme.typography.bodySmall,
+								color = MaterialTheme.colorScheme.error
+							)
+						}
+						if (boolShowTimeTokenPicker) {
+							TimeTokenPickerDialog(
+								listAllTokens = listAllUserTokens,
+								stringCurrentToken = objTrigger.stringTimeToken,
+								onDismiss = { boolShowTimeTokenPicker = false },
+								onSelectToken = { stringTok ->
+									onUpdate(objTrigger.copy(stringTimeToken = stringTok))
+									boolShowTimeTokenPicker = false
+								}
+							)
 						}
 						DayOfWeekChips(
 							listSelected = objTrigger.listDaysOfWeek,
@@ -525,16 +574,17 @@ fun TriggerEditorCard(
 							)
 						}
 					}
-					OutlinedTextField(
-						value = objTrigger.intBatteryPercent.toString(),
-						onValueChange = { s ->
-							val intPct = s.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 100) ?: 20
-							onUpdate(objTrigger.copy(intBatteryPercent = intPct))
+					BatteryPercentWithTokenEditor(
+						stringLabel = "Battery Percentage (%)",
+						intPercent = objTrigger.intBatteryPercent,
+						stringTokenRef = objTrigger.stringBatteryPercentToken,
+						listAllTokens = listAllUserTokens,
+						onPercentChanged = { intPct ->
+							onUpdate(objTrigger.copy(intBatteryPercent = intPct, stringBatteryPercentToken = ""))
 						},
-						label = { Text("Battery Percentage (%)") },
-						keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-						singleLine = true,
-						modifier = Modifier.fillMaxWidth()
+						onTokenChanged = { stringTok ->
+							onUpdate(objTrigger.copy(stringBatteryPercentToken = stringTok))
+						}
 					)
 				}
 
@@ -710,6 +760,7 @@ fun ConditionEditorCard(
 	onDelete: () -> Unit
 ) {
 	val objContext = LocalContext.current
+	val listAllUserTokens by ActionsRepository.getInstance(objContext).flowUserTokens.collectAsStateWithLifecycle()
 	var boolShowAppPicker by remember { mutableStateOf(false) }
 	var boolShowExcludeAppPicker by remember { mutableStateOf(false) }
 	var boolShowBtPicker by remember { mutableStateOf(false) }
@@ -744,7 +795,7 @@ fun ConditionEditorCard(
 				verticalAlignment = Alignment.CenterVertically
 			) {
 				Text(
-					text = ContextTemplateEngine.getConditionSummary(objCondition, listGeofences),
+					text = ContextTemplateEngine.getConditionSummary(objCondition, listGeofences, listAllUserTokens),
 					style = MaterialTheme.typography.titleSmall,
 					fontWeight = FontWeight.Bold,
 					modifier = Modifier.weight(1f)
@@ -815,33 +866,120 @@ fun ConditionEditorCard(
 				}
 
 				is SetCondition.TimeCondition -> {
-					Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+					var boolShowStartTokenPicker by remember { mutableStateOf(false) }
+					var boolShowEndTokenPicker by remember { mutableStateOf(false) }
+					val pairStartResolved = if (objCondition.stringStartTimeToken.isNotBlank()) {
+						TokenKeyHelper.resolveTimeToken(objCondition.stringStartTimeToken, listAllUserTokens)
+					} else null
+					val pairEndResolved = if (objCondition.stringEndTimeToken.isNotBlank()) {
+						TokenKeyHelper.resolveTimeToken(objCondition.stringEndTimeToken, listAllUserTokens)
+					} else null
+
+					Row(
+						modifier = Modifier.fillMaxWidth(),
+						horizontalArrangement = Arrangement.spacedBy(8.dp),
+						verticalAlignment = Alignment.CenterVertically
+					) {
 						OutlinedButton(
 							onClick = {
 								TimePickerDialog(
 									objContext,
-									{ _, intH, intM -> onUpdate(objCondition.copy(intStartHour = intH, intStartMinute = intM)) },
-									objCondition.intStartHour,
-									objCondition.intStartMinute,
+									{ _, intH, intM ->
+										onUpdate(objCondition.copy(intStartHour = intH, intStartMinute = intM, stringStartTimeToken = ""))
+									},
+									pairStartResolved?.first ?: objCondition.intStartHour,
+									pairStartResolved?.second ?: objCondition.intStartMinute,
 									true
 								).show()
-							}
+							},
+							modifier = Modifier.weight(1f)
 						) {
-							Text(String.format(Locale.US, "Start %02d:%02d", objCondition.intStartHour, objCondition.intStartMinute))
+							Text(
+								if (objCondition.stringStartTimeToken.isNotBlank()) {
+									val stringDetail = if (pairStartResolved != null) {
+										String.format(Locale.US, " (%02d:%02d)", pairStartResolved.first, pairStartResolved.second)
+									} else {
+										" (${TokenKeyHelper.UNDEFINED_PLACEHOLDER})"
+									}
+									"Start: ${objCondition.stringStartTimeToken}$stringDetail"
+								} else {
+									String.format(Locale.US, "Start %02d:%02d", objCondition.intStartHour, objCondition.intStartMinute)
+								}
+							)
 						}
+						OutlinedButton(onClick = { boolShowStartTokenPicker = true }) {
+							Text("Token")
+						}
+					}
+
+					Row(
+						modifier = Modifier.fillMaxWidth(),
+						horizontalArrangement = Arrangement.spacedBy(8.dp),
+						verticalAlignment = Alignment.CenterVertically
+					) {
 						OutlinedButton(
 							onClick = {
 								TimePickerDialog(
 									objContext,
-									{ _, intH, intM -> onUpdate(objCondition.copy(intEndHour = intH, intEndMinute = intM)) },
-									objCondition.intEndHour,
-									objCondition.intEndMinute,
+									{ _, intH, intM ->
+										onUpdate(objCondition.copy(intEndHour = intH, intEndMinute = intM, stringEndTimeToken = ""))
+									},
+									pairEndResolved?.first ?: objCondition.intEndHour,
+									pairEndResolved?.second ?: objCondition.intEndMinute,
 									true
 								).show()
-							}
+							},
+							modifier = Modifier.weight(1f)
 						) {
-							Text(String.format(Locale.US, "End %02d:%02d", objCondition.intEndHour, objCondition.intEndMinute))
+							Text(
+								if (objCondition.stringEndTimeToken.isNotBlank()) {
+									val stringDetail = if (pairEndResolved != null) {
+										String.format(Locale.US, " (%02d:%02d)", pairEndResolved.first, pairEndResolved.second)
+									} else {
+										" (${TokenKeyHelper.UNDEFINED_PLACEHOLDER})"
+									}
+									"End: ${objCondition.stringEndTimeToken}$stringDetail"
+								} else {
+									String.format(Locale.US, "End %02d:%02d", objCondition.intEndHour, objCondition.intEndMinute)
+								}
+							)
 						}
+						OutlinedButton(onClick = { boolShowEndTokenPicker = true }) {
+							Text("Token")
+						}
+					}
+
+					if ((objCondition.stringStartTimeToken.isNotBlank() && pairStartResolved == null) ||
+						(objCondition.stringEndTimeToken.isNotBlank() && pairEndResolved == null)
+					) {
+						Text(
+							text = "Warning: One or more time tokens are ${TokenKeyHelper.UNDEFINED_PLACEHOLDER} on this device.",
+							style = MaterialTheme.typography.bodySmall,
+							color = MaterialTheme.colorScheme.error
+						)
+					}
+
+					if (boolShowStartTokenPicker) {
+						TimeTokenPickerDialog(
+							listAllTokens = listAllUserTokens,
+							stringCurrentToken = objCondition.stringStartTimeToken,
+							onDismiss = { boolShowStartTokenPicker = false },
+							onSelectToken = { stringTok ->
+								onUpdate(objCondition.copy(stringStartTimeToken = stringTok))
+								boolShowStartTokenPicker = false
+							}
+						)
+					}
+					if (boolShowEndTokenPicker) {
+						TimeTokenPickerDialog(
+							listAllTokens = listAllUserTokens,
+							stringCurrentToken = objCondition.stringEndTimeToken,
+							onDismiss = { boolShowEndTokenPicker = false },
+							onSelectToken = { stringTok ->
+								onUpdate(objCondition.copy(stringEndTimeToken = stringTok))
+								boolShowEndTokenPicker = false
+							}
+						)
 					}
 					DayOfWeekChips(
 						listSelected = objCondition.listDaysOfWeek,
@@ -1023,16 +1161,17 @@ fun ConditionEditorCard(
 							)
 						}
 					}
-					OutlinedTextField(
-						value = objCondition.intBatteryPercent.toString(),
-						onValueChange = { s ->
-							val intPct = s.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 100) ?: 50
-							onUpdate(objCondition.copy(intBatteryPercent = intPct))
+					BatteryPercentWithTokenEditor(
+						stringLabel = "Battery %",
+						intPercent = objCondition.intBatteryPercent,
+						stringTokenRef = objCondition.stringBatteryPercentToken,
+						listAllTokens = listAllUserTokens,
+						onPercentChanged = { intPct ->
+							onUpdate(objCondition.copy(intBatteryPercent = intPct, stringBatteryPercentToken = ""))
 						},
-						label = { Text("Battery %") },
-						keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-						singleLine = true,
-						modifier = Modifier.fillMaxWidth()
+						onTokenChanged = { stringTok ->
+							onUpdate(objCondition.copy(stringBatteryPercentToken = stringTok))
+						}
 					)
 				}
 
@@ -1270,4 +1409,214 @@ private fun DayOfWeekChips(
 			)
 		}
 	}
+}
+
+/**
+ * Inline Battery percentage editor with a side-by-side Token selector button for [TokenType.NUMBER] tokens,
+ * displaying live resolution status and clear warnings when a per-device token is `[undefined]`.
+ */
+@Composable
+private fun BatteryPercentWithTokenEditor(
+	stringLabel: String,
+	intPercent: Int,
+	stringTokenRef: String,
+	listAllTokens: List<UserToken>,
+	onPercentChanged: (Int) -> Unit,
+	onTokenChanged: (String) -> Unit
+) {
+	var boolShowTokenPicker by remember { mutableStateOf(false) }
+	val boolUsingToken = stringTokenRef.isNotBlank()
+	val objMatchedToken = remember(stringTokenRef, listAllTokens) {
+		if (boolUsingToken) TokenKeyHelper.findTokenByReference(stringTokenRef, listAllTokens) else null
+	}
+	val doubleResolved = remember(stringTokenRef, listAllTokens) {
+		if (boolUsingToken) TokenKeyHelper.resolveNumberToken(stringTokenRef, listAllTokens) else null
+	}
+	val boolTokenError = boolUsingToken && doubleResolved == null
+
+	Row(
+		modifier = Modifier.fillMaxWidth(),
+		horizontalArrangement = Arrangement.spacedBy(8.dp),
+		verticalAlignment = Alignment.CenterVertically
+	) {
+		OutlinedTextField(
+			value = if (boolUsingToken) stringTokenRef else intPercent.toString(),
+			onValueChange = { stringVal ->
+				if (!boolUsingToken) {
+					val intPct = stringVal.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 100) ?: 50
+					onPercentChanged(intPct)
+				}
+			},
+			readOnly = boolUsingToken,
+			label = { Text(stringLabel) },
+			trailingIcon = if (boolUsingToken) {
+				{
+					IconButton(onClick = { onTokenChanged("") }) {
+						Icon(Icons.Default.Clear, contentDescription = "Use fixed number")
+					}
+				}
+			} else null,
+			supportingText = if (boolUsingToken) {
+				{
+					when {
+						doubleResolved != null -> Text("Resolved on this device: ${doubleResolved.toInt()}%")
+						objMatchedToken?.boolIsUndefined == true -> Text(
+							"Per-device token is ${TokenKeyHelper.UNDEFINED_PLACEHOLDER} — configure it in the Tokens tab.",
+							color = MaterialTheme.colorScheme.error
+						)
+						else -> Text(
+							"Token not found or not a valid number — rule will not match until defined.",
+							color = MaterialTheme.colorScheme.error
+						)
+					}
+				}
+			} else null,
+			isError = boolTokenError,
+			keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+			singleLine = true,
+			modifier = Modifier.weight(1f)
+		)
+		OutlinedButton(onClick = { boolShowTokenPicker = true }) {
+			Text("Token")
+		}
+	}
+
+	if (boolShowTokenPicker) {
+		val listNumberTokens = remember(listAllTokens) {
+			listAllTokens.filter { it.enumType == TokenType.NUMBER }
+		}
+		AlertDialog(
+			onDismissRequest = { boolShowTokenPicker = false },
+			title = { Text("Select Number Token", fontWeight = FontWeight.Bold) },
+			text = {
+				Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+					if (listNumberTokens.isEmpty()) {
+						Text(
+							text = "No Number tokens created yet. Create a Number token (e.g. {max_battery}) in the Tokens tab first.",
+							style = MaterialTheme.typography.bodySmall,
+							color = MaterialTheme.colorScheme.onSurfaceVariant
+						)
+					} else {
+						LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+							items(listNumberTokens, key = { it.stringId }) { objTok ->
+								val stringValLabel = if (objTok.boolIsUndefined) {
+									TokenKeyHelper.UNDEFINED_PLACEHOLDER
+								} else {
+									objTok.stringTextValue.ifBlank { "0" }
+								}
+								Column(
+									modifier = Modifier
+										.fillMaxWidth()
+										.clickable {
+											onTokenChanged(objTok.getPlaceholder())
+											boolShowTokenPicker = false
+										}
+										.padding(vertical = 10.dp, horizontal = 4.dp)
+								) {
+									Text(
+										text = "${objTok.stringDisplayName} (${objTok.getPlaceholder()})",
+										style = MaterialTheme.typography.bodyLarge,
+										fontWeight = FontWeight.SemiBold
+									)
+									Text(
+										text = "Current value: $stringValLabel" + if (objTok.boolPerDevice) " • Per-Device" else "",
+										style = MaterialTheme.typography.bodySmall,
+										color = if (objTok.boolIsUndefined) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+									)
+								}
+								HorizontalDivider()
+							}
+						}
+					}
+				}
+			},
+			confirmButton = {
+				if (boolUsingToken) {
+					TextButton(
+						onClick = {
+							onTokenChanged("")
+							boolShowTokenPicker = false
+						}
+					) {
+						Text("Use Fixed Number")
+					}
+				}
+			},
+			dismissButton = {
+				TextButton(onClick = { boolShowTokenPicker = false }) {
+					Text("Cancel")
+				}
+			}
+		)
+	}
+}
+
+/**
+ * Picker dialog for selecting a [TokenType.TIME] token (e.g. `{time_day_start}`) or clearing back to a fixed clock time.
+ */
+@Composable
+private fun TimeTokenPickerDialog(
+	listAllTokens: List<UserToken>,
+	stringCurrentToken: String,
+	onDismiss: () -> Unit,
+	onSelectToken: (String) -> Unit
+) {
+	val listTimeTokens = remember(listAllTokens) {
+		listAllTokens.filter { it.enumType == TokenType.TIME }
+	}
+	AlertDialog(
+		onDismissRequest = onDismiss,
+		title = { Text("Select Time Token", fontWeight = FontWeight.Bold) },
+		text = {
+			Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+				if (listTimeTokens.isEmpty()) {
+					Text(
+						text = "No Time tokens created yet. Create a Time token (e.g. {time_day_start}) in the Tokens tab first.",
+						style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant
+					)
+				} else {
+					LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+						items(listTimeTokens, key = { it.stringId }) { objTok ->
+							val stringValLabel = if (objTok.boolIsUndefined) {
+								TokenKeyHelper.UNDEFINED_PLACEHOLDER
+							} else {
+								objTok.stringTextValue.ifBlank { "(unset)" }
+							}
+							Column(
+								modifier = Modifier
+									.fillMaxWidth()
+									.clickable { onSelectToken(objTok.getPlaceholder()) }
+									.padding(vertical = 10.dp, horizontal = 4.dp)
+							) {
+								Text(
+									text = "${objTok.stringDisplayName} (${objTok.getPlaceholder()})",
+									style = MaterialTheme.typography.bodyLarge,
+									fontWeight = FontWeight.SemiBold
+								)
+								Text(
+									text = "Current value: $stringValLabel" + if (objTok.boolPerDevice) " • Per-Device" else "",
+									style = MaterialTheme.typography.bodySmall,
+									color = if (objTok.boolIsUndefined) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+								)
+							}
+							HorizontalDivider()
+						}
+					}
+				}
+			}
+		},
+		confirmButton = {
+			if (stringCurrentToken.isNotBlank()) {
+				TextButton(onClick = { onSelectToken("") }) {
+					Text("Use Fixed Time")
+				}
+			}
+		},
+		dismissButton = {
+			TextButton(onClick = onDismiss) {
+				Text("Cancel")
+			}
+		}
+	)
 }

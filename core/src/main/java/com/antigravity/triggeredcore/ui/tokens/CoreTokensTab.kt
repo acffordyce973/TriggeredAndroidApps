@@ -2,12 +2,16 @@ package com.antigravity.triggeredcore.ui.tokens
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
+import java.util.Calendar
+import java.util.Locale
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -32,15 +36,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Numbers
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Webhook
@@ -285,7 +293,18 @@ fun CoreTokensTab(
 					val boolNeedsSetup = objToken.boolIsUndefined || !isTokenValidOnDevice(objToken)
 					UserTokenCard(
 						objToken = objToken,
+						listAllTokens = listTokens,
 						boolNeedsSetup = boolNeedsSetup,
+						onDuplicate = {
+							val setKeys = listTokens.map { TokenKeyHelper.normalizeTokenKey(it.stringKey) }.toSet()
+							val stringNewKey = TokenKeyHelper.generateUniqueKey("${objToken.stringKey}_copy", setKeys)
+							val objCopy = objToken.copy(
+								stringId = java.util.UUID.randomUUID().toString(),
+								stringKey = stringNewKey,
+								stringDisplayName = "${objToken.stringDisplayName} (Copy)"
+							)
+							onSaveToken(objCopy)
+						},
 						onEdit = { objEditingToken = objToken },
 						onDelete = { objConfirmDelete = objToken }
 					)
@@ -362,7 +381,9 @@ fun CoreTokensTab(
 @Composable
 private fun UserTokenCard(
 	objToken: UserToken,
+	listAllTokens: List<UserToken>,
 	boolNeedsSetup: Boolean,
+	onDuplicate: () -> Unit,
 	onEdit: () -> Unit,
 	onDelete: () -> Unit
 ) {
@@ -410,6 +431,13 @@ private fun UserTokenCard(
 					}
 				}
 				Row {
+					IconButton(onClick = onDuplicate) {
+						Icon(
+							Icons.Default.ContentCopy,
+							contentDescription = "Duplicate Token",
+							tint = MaterialTheme.colorScheme.secondary
+						)
+					}
 					IconButton(onClick = onEdit) {
 						Icon(Icons.Default.Edit, contentDescription = "Edit Token")
 					}
@@ -448,7 +476,7 @@ private fun UserTokenCard(
 			}
 
 			Text(
-				text = objToken.getDisplaySummary(),
+				text = objToken.getDisplaySummary(listAllTokens),
 				style = MaterialTheme.typography.bodySmall,
 				color = if (boolNeedsSetup) {
 					MaterialTheme.colorScheme.error
@@ -507,6 +535,9 @@ private fun TokenBadgeChip(
 fun getTokenTypeIcon(enumType: TokenType): ImageVector = when (enumType) {
 	TokenType.TEXT -> Icons.Default.TextFields
 	TokenType.NUMBER -> Icons.Default.Numbers
+	TokenType.TIME -> Icons.Default.Schedule
+	TokenType.DATE -> Icons.Default.CalendarToday
+	TokenType.DATETIME -> Icons.Default.Event
 	TokenType.GEOFENCE -> Icons.Default.LocationOn
 	TokenType.SOUND -> Icons.Default.AudioFile
 	TokenType.WEBHOOK -> Icons.Default.Webhook
@@ -765,12 +796,15 @@ fun UserTokenEditDialog(
 					stringExamplePlaceholder = when (enumType) {
 						TokenType.GEOFENCE -> "e.g. Home"
 						TokenType.TEXT -> "e.g. Device Name"
-						TokenType.NUMBER -> "e.g. Low Battery Limit"
+						TokenType.NUMBER -> "e.g. Max Battery Limit"
+						TokenType.TIME -> "e.g. Time Day Start"
+						TokenType.DATE -> "e.g. Trip Start Date"
+						TokenType.DATETIME -> "e.g. Appointment Time"
 						TokenType.SOUND -> "e.g. Alert Chime"
 						TokenType.WEBHOOK -> "e.g. Discord Alerts"
 						TokenType.SHAREX -> "e.g. Personal ShareX"
 						TokenType.FILE_PATH -> "e.g. Screenshots Folder"
-						TokenType.LIST -> "e.g. OTP Excluded Apps"
+						TokenType.LIST -> "e.g. Medical Centre"
 					},
 					modifier = Modifier.fillMaxWidth()
 				)
@@ -844,10 +878,15 @@ fun UserTokenEditDialog(
 							stringValue = stringTextValue,
 							onValueChange = { stringTextValue = it },
 							stringLabel = "Text Value",
-							stringExamplePlaceholder = "e.g. Pixel 9 Pro",
+							stringExamplePlaceholder = "e.g. {device_name} is in {text_loud} mode for {trigger_option}.",
 							boolSingleLine = false,
 							intMinLines = 2,
 							modifier = Modifier.fillMaxWidth()
+						)
+						Text(
+							text = "Tip: You can nest other custom or system {tokens} inside a Text token.",
+							style = MaterialTheme.typography.bodySmall,
+							color = MaterialTheme.colorScheme.onSurfaceVariant
 						)
 					}
 
@@ -860,9 +899,150 @@ fun UserTokenEditDialog(
 								}
 							},
 							stringLabel = "Numeric Value",
-							stringExamplePlaceholder = "e.g. 20",
+							stringExamplePlaceholder = "e.g. 80",
 							modifier = Modifier.fillMaxWidth()
 						)
+					}
+
+					TokenType.TIME -> {
+						val pairParsedTime = TokenKeyHelper.parseHourMinute(stringTextValue) ?: (8 to 0)
+						Row(
+							modifier = Modifier.fillMaxWidth(),
+							horizontalArrangement = Arrangement.spacedBy(8.dp),
+							verticalAlignment = Alignment.CenterVertically
+						) {
+							PlaceholderHintTextField(
+								stringValue = stringTextValue,
+								onValueChange = { stringTextValue = it },
+								stringLabel = "Time (24h HH:mm)",
+								stringExamplePlaceholder = "e.g. 08:00",
+								modifier = Modifier.weight(1f)
+							)
+							OutlinedButton(
+								onClick = {
+									TimePickerDialog(
+										objContext,
+										{ _, intH, intM ->
+											stringTextValue = String.format(Locale.US, "%02d:%02d", intH, intM)
+										},
+										pairParsedTime.first,
+										pairParsedTime.second,
+										true
+									).show()
+								}
+							) {
+								Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+								Spacer(Modifier.width(6.dp))
+								Text("Pick")
+							}
+						}
+					}
+
+					TokenType.DATE -> {
+						val objCal = remember { Calendar.getInstance() }
+						val listDateParts = stringTextValue.trim().split("-")
+						val intInitYear = listDateParts.getOrNull(0)?.toIntOrNull() ?: objCal.get(Calendar.YEAR)
+						val intInitMonth = (listDateParts.getOrNull(1)?.toIntOrNull()?.minus(1)) ?: objCal.get(Calendar.MONTH)
+						val intInitDay = listDateParts.getOrNull(2)?.toIntOrNull() ?: objCal.get(Calendar.DAY_OF_MONTH)
+						Row(
+							modifier = Modifier.fillMaxWidth(),
+							horizontalArrangement = Arrangement.spacedBy(8.dp),
+							verticalAlignment = Alignment.CenterVertically
+						) {
+							PlaceholderHintTextField(
+								stringValue = stringTextValue,
+								onValueChange = { stringTextValue = it },
+								stringLabel = "Date (YYYY-MM-DD)",
+								stringExamplePlaceholder = "e.g. 2026-12-25",
+								modifier = Modifier.weight(1f)
+							)
+							OutlinedButton(
+								onClick = {
+									DatePickerDialog(
+										objContext,
+										{ _, intY, intM, intD ->
+											stringTextValue = String.format(Locale.US, "%04d-%02d-%02d", intY, intM + 1, intD)
+										},
+										intInitYear,
+										intInitMonth,
+										intInitDay
+									).show()
+								}
+							) {
+								Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(18.dp))
+								Spacer(Modifier.width(6.dp))
+								Text("Pick")
+							}
+						}
+					}
+
+					TokenType.DATETIME -> {
+						val objCal = remember { Calendar.getInstance() }
+						val listDtParts = stringTextValue.trim().split(" ", "T", limit = 2)
+						val stringDatePart = listDtParts.getOrNull(0).orEmpty()
+						val stringTimePart = listDtParts.getOrNull(1).orEmpty()
+						val listDateParts = stringDatePart.split("-")
+						val intInitYear = listDateParts.getOrNull(0)?.toIntOrNull() ?: objCal.get(Calendar.YEAR)
+						val intInitMonth = (listDateParts.getOrNull(1)?.toIntOrNull()?.minus(1)) ?: objCal.get(Calendar.MONTH)
+						val intInitDay = listDateParts.getOrNull(2)?.toIntOrNull() ?: objCal.get(Calendar.DAY_OF_MONTH)
+						val pairParsedTime = TokenKeyHelper.parseHourMinute(stringTimePart) ?: (9 to 0)
+
+						PlaceholderHintTextField(
+							stringValue = stringTextValue,
+							onValueChange = { stringTextValue = it },
+							stringLabel = "Date & Time (YYYY-MM-DD HH:mm)",
+							stringExamplePlaceholder = "e.g. 2026-12-25 09:00",
+							modifier = Modifier.fillMaxWidth()
+						)
+						Row(
+							modifier = Modifier.fillMaxWidth(),
+							horizontalArrangement = Arrangement.spacedBy(8.dp)
+						) {
+							OutlinedButton(
+								onClick = {
+									DatePickerDialog(
+										objContext,
+										{ _, intY, intM, intD ->
+											val stringNewDate = String.format(Locale.US, "%04d-%02d-%02d", intY, intM + 1, intD)
+											val stringExistingTime = stringTimePart.ifBlank {
+												String.format(Locale.US, "%02d:%02d", pairParsedTime.first, pairParsedTime.second)
+											}
+											stringTextValue = "$stringNewDate $stringExistingTime"
+										},
+										intInitYear,
+										intInitMonth,
+										intInitDay
+									).show()
+								},
+								modifier = Modifier.weight(1f)
+							) {
+								Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(18.dp))
+								Spacer(Modifier.width(6.dp))
+								Text("Pick Date")
+							}
+							OutlinedButton(
+								onClick = {
+									TimePickerDialog(
+										objContext,
+										{ _, intH, intM ->
+											val stringNewTime = String.format(Locale.US, "%02d:%02d", intH, intM)
+											val stringExistingDate = stringDatePart.ifBlank {
+												String.format(Locale.US, "%04d-%02d-%02d", intInitYear, intInitMonth + 1, intInitDay)
+											}
+											stringTextValue = "$stringExistingDate $stringNewTime"
+										},
+										pairParsedTime.first,
+										pairParsedTime.second,
+										true
+									).show()
+								},
+								modifier = Modifier.weight(1f)
+							) {
+								Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
+								Spacer(Modifier.width(6.dp))
+								Text("Pick Time")
+							}
+						}
 					}
 
 					TokenType.FILE_PATH -> {
@@ -1150,8 +1330,13 @@ fun UserTokenEditDialog(
 
 						when (enumListKind) {
 							CoreListItemKind.GEOFENCE -> {
-								val listGeoTokens = remember(listAllTokens) {
-									listAllTokens.filter { it.enumType == TokenType.GEOFENCE }
+								val listGeoTokens = remember(listAllTokens, objInitialToken) {
+									listAllTokens.filter { objCandidate ->
+										objCandidate.stringId != objInitialToken?.stringId && (
+											objCandidate.enumType == TokenType.GEOFENCE ||
+												(objCandidate.enumType == TokenType.LIST && objCandidate.enumListItemKind == CoreListItemKind.GEOFENCE)
+											)
+									}
 								}
 								if (listGeoTokens.isEmpty()) {
 									Text(
@@ -1347,7 +1532,7 @@ fun UserTokenEditDialog(
 						boolPerDevice = boolPerDevice,
 						boolIsUndefined = false,
 						stringTextValue = when (enumType) {
-							TokenType.TEXT, TokenType.NUMBER, TokenType.FILE_PATH -> stringTextValue.trim()
+							TokenType.TEXT, TokenType.NUMBER, TokenType.TIME, TokenType.DATE, TokenType.DATETIME, TokenType.FILE_PATH -> stringTextValue.trim()
 							else -> ""
 						},
 						objGeofence = if (enumType == TokenType.GEOFENCE) {

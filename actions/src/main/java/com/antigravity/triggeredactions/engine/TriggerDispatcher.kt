@@ -237,16 +237,21 @@ object TriggerDispatcher {
 			.find { it.stringId == stringTargetTriggerId } ?: return
 
 		val listGeofences = objRepo.flowGeofences.value
+		val listUserTokens = objRepo.flowUserTokens.value
 		val objState = DeviceStateCollector.refreshDeviceState(objContext)
 		val stringTimeOption = if (objTrigger.boolIsInterval) {
 			"Every ${objTrigger.intIntervalMinutes}m"
+		} else if (objTrigger.stringTimeToken.isNotBlank()) {
+			val pairTime = TokenKeyHelper.resolveTimeToken(objTrigger.stringTimeToken, listUserTokens)
+			if (pairTime != null) String.format(Locale.US, "%02d:%02d", pairTime.first, pairTime.second)
+			else objTrigger.stringTimeToken
 		} else {
 			String.format(Locale.US, "%02d:%02d", objTrigger.intHour, objTrigger.intMinute)
 		}
 		val objCtx = enrichWithDeviceState(
 			TriggerEventContext(
 				stringTriggerType = "Time Schedule",
-				stringTriggerSummary = ContextTemplateEngine.getTriggerSummary(objTrigger, listGeofences),
+				stringTriggerSummary = ContextTemplateEngine.getTriggerSummary(objTrigger, listGeofences, listUserTokens),
 				stringTriggerOption = stringTimeOption
 			),
 			objState,
@@ -254,11 +259,12 @@ object TriggerDispatcher {
 		)
 
 		if (ConditionEvaluator.evaluateSetConditions(
-				objSet,
-				objState,
-				listGeofences,
-				objCtx,
-				objRepo.flowSettings.value.boolIgnoreUnsupportedConditions
+				objSet = objSet,
+				objState = objState,
+				listGeofences = listGeofences,
+				objEventContext = objCtx,
+				boolIgnoreUnsupported = objRepo.flowSettings.value.boolIgnoreUnsupportedConditions,
+				listUserTokens = listUserTokens
 			)
 		) {
 			TriggeredExecutionService.enqueueActionSet(objContext, objSet, objCtx)
@@ -330,9 +336,16 @@ object TriggerDispatcher {
 			stringMatchedValue = "$intCurrentPct%",
 			intBatteryPercent = intCurrentPct
 		)
+		val listUserTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
 		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
 			if (objTrigger is SetTrigger.BatteryStatusTrigger) {
-				val intTarget = objTrigger.intBatteryPercent
+				val intTarget = if (objTrigger.stringBatteryPercentToken.isNotBlank()) {
+					val doubleResolved = TokenKeyHelper.resolveNumberToken(objTrigger.stringBatteryPercentToken, listUserTokens)
+						?: return@dispatchEvent null
+					doubleResolved.toInt().coerceIn(0, 100)
+				} else {
+					objTrigger.intBatteryPercent
+				}
 				val boolEdgeHit = when (objTrigger.thresholdOperator) {
 					BatteryThresholdOperator.DROPS_AT_OR_BELOW,
 					BatteryThresholdOperator.LESS_THAN_OR_EQUAL -> intPreviousPct > intTarget && intCurrentPct <= intTarget

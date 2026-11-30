@@ -81,14 +81,27 @@ object ActionExecutor {
 		stringSetName: String,
 		stringSetDescription: String = ""
 	): ActionStepOutcome {
-		val objEnrichedContext = if (objEventContext.mapCustomTokens.isEmpty()) {
-			val mapResolvedCustom = TokenKeyHelper.resolveTokenMap(
-				ActionsRepository.getInstance(objContext).flowUserTokens.value
-			)
-			if (mapResolvedCustom.isNotEmpty()) objEventContext.copy(mapCustomTokens = mapResolvedCustom) else objEventContext
-		} else {
-			objEventContext
+		val stringAppLabel = objEventContext.stringAppName.ifBlank {
+			runCatching {
+				objContext.applicationInfo.loadLabel(objContext.packageManager).toString()
+			}.getOrDefault("Triggered Device Actions")
 		}
+		val stringAppVer = objEventContext.stringAppVersion.ifBlank {
+			runCatching {
+				val stringRawVer = objContext.packageManager.getPackageInfo(objContext.packageName, 0).versionName.orEmpty()
+				if (stringRawVer.isBlank()) "" else if (stringRawVer.startsWith("v", ignoreCase = true)) stringRawVer else "v$stringRawVer"
+			}.getOrDefault("")
+		}
+		val mapResolvedCustom = if (objEventContext.mapCustomTokens.isEmpty()) {
+			TokenKeyHelper.resolveTokenMap(ActionsRepository.getInstance(objContext).flowUserTokens.value)
+		} else {
+			objEventContext.mapCustomTokens
+		}
+		val objEnrichedContext = objEventContext.copy(
+			stringAppName = stringAppLabel,
+			stringAppVersion = stringAppVer,
+			mapCustomTokens = mapResolvedCustom
+		)
 		return try {
 			when (objAction) {
 				is SetAction.PlaySoundAction -> executePlaySound(objContext, objAction, objEnrichedContext)
@@ -299,6 +312,7 @@ object ActionExecutor {
 		val stringBody = ContextTemplateEngine.renderTemplate(objAction.stringMessageTemplate, objEventContext, stringSetName, stringSetDescription)
 		val stringCopyCandidate = objEventContext.stringMatchedValue.ifBlank { objEventContext.stringLastUploadUrl }
 		val stringTapTarget = ContextTemplateEngine.renderTemplate(objAction.stringTapOpenUrlOrPackage, objEventContext, stringSetName, stringSetDescription)
+		val stringNotifIdKey = ContextTemplateEngine.renderTemplate(objAction.stringNotificationIdKey, objEventContext, stringSetName, stringSetDescription)
 
 		ActionNotificationHelper.postUserActionNotification(
 			objContext = objContext,
@@ -306,7 +320,8 @@ object ActionExecutor {
 			stringMessage = stringBody,
 			boolHighPriority = objAction.boolHighPriority,
 			stringCopyValue = if (objAction.boolAddCopyMatchButton) stringCopyCandidate else "",
-			stringTapTarget = stringTapTarget
+			stringTapTarget = stringTapTarget,
+			stringNotificationIdKey = stringNotifIdKey
 		)
 		return ActionStepOutcome(
 			boolSuccess = true,

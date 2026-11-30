@@ -76,7 +76,7 @@ object ConditionEvaluator {
 	): Boolean {
 		val boolRaw = when (objCondition) {
 			is SetCondition.GeofenceCondition -> evaluateGeofence(objCondition, objState, listGeofences, boolIgnoreUnsupported, listUserTokens)
-			is SetCondition.TimeCondition -> evaluateTime(objCondition, objState)
+			is SetCondition.TimeCondition -> evaluateTime(objCondition, objState, listUserTokens)
 			is SetCondition.DeviceUnlockedCondition -> objState.boolDeviceUnlocked == objCondition.boolRequireUnlocked
 			is SetCondition.ScreenStateCondition -> objState.boolScreenOn == objCondition.boolRequireScreenOn
 			is SetCondition.WifiCondition -> evaluateWifi(objCondition, objState, listUserTokens)
@@ -85,7 +85,7 @@ object ConditionEvaluator {
 			is SetCondition.MediaPlayingCondition -> evaluateMedia(objCondition, objState, listUserTokens)
 			is SetCondition.OngoingCallCondition -> evaluateOngoingCall(objCondition, objState, objEventContext, boolIgnoreUnsupported)
 			is SetCondition.DndStatusCondition -> evaluateDnd(objCondition, objState)
-			is SetCondition.BatteryStatusCondition -> evaluateBattery(objCondition, objState)
+			is SetCondition.BatteryStatusCondition -> evaluateBattery(objCondition, objState, listUserTokens)
 			is SetCondition.ChargingCondition -> evaluateCharging(objCondition, objState)
 			is SetCondition.AppRunningCondition -> evaluateAppRunning(objCondition, objState, listUserTokens)
 		}
@@ -181,9 +181,36 @@ object ConditionEvaluator {
 
 	private fun evaluateTime(
 		objCondition: SetCondition.TimeCondition,
-		objState: LiveDeviceState
+		objState: LiveDeviceState,
+		listUserTokens: List<UserToken> = emptyList()
 	): Boolean {
-		if (!objCondition.isWithinTimeWindow(objState.intHour, objState.intMinute)) {
+		var intStartH = objCondition.intStartHour
+		var intStartM = objCondition.intStartMinute
+		if (objCondition.boolUseTimeWindow && objCondition.stringStartTimeToken.isNotBlank()) {
+			val pairStart = TokenKeyHelper.resolveTimeToken(objCondition.stringStartTimeToken, listUserTokens)
+				?: return false
+			intStartH = pairStart.first
+			intStartM = pairStart.second
+		}
+
+		var intEndH = objCondition.intEndHour
+		var intEndM = objCondition.intEndMinute
+		if (objCondition.boolUseTimeWindow && objCondition.stringEndTimeToken.isNotBlank()) {
+			val pairEnd = TokenKeyHelper.resolveTimeToken(objCondition.stringEndTimeToken, listUserTokens)
+				?: return false
+			intEndH = pairEnd.first
+			intEndM = pairEnd.second
+		}
+
+		if (!objCondition.isWithinTimeWindow(
+				intCurrentHour = objState.intHour,
+				intCurrentMinute = objState.intMinute,
+				intResolvedStartHour = intStartH,
+				intResolvedStartMinute = intStartM,
+				intResolvedEndHour = intEndH,
+				intResolvedEndMinute = intEndM
+			)
+		) {
 			return false
 		}
 		if (objCondition.listDaysOfWeek.isNotEmpty() && !objCondition.listDaysOfWeek.contains(objState.intDayOfWeek)) {
@@ -315,10 +342,17 @@ object ConditionEvaluator {
 
 	private fun evaluateBattery(
 		objCondition: SetCondition.BatteryStatusCondition,
-		objState: LiveDeviceState
+		objState: LiveDeviceState,
+		listUserTokens: List<UserToken> = emptyList()
 	): Boolean {
 		val intCurrent = objState.intBatteryPercent
-		val intTarget = objCondition.intBatteryPercent
+		val intTarget = if (objCondition.stringBatteryPercentToken.isNotBlank()) {
+			val doubleResolved = TokenKeyHelper.resolveNumberToken(objCondition.stringBatteryPercentToken, listUserTokens)
+				?: return false
+			doubleResolved.toInt().coerceIn(0, 100)
+		} else {
+			objCondition.intBatteryPercent
+		}
 		return when (objCondition.thresholdOperator) {
 			BatteryThresholdOperator.DROPS_AT_OR_BELOW,
 			BatteryThresholdOperator.LESS_THAN_OR_EQUAL -> intCurrent <= intTarget

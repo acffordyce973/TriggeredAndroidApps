@@ -35,6 +35,8 @@ object ContextTemplateEngine {
 
 	private const val INT_MAX_REGEX_LENGTH = 250
 	private const val LONG_REGEX_TIMEOUT_MS = 150L
+	private const val INT_MAX_TOKEN_NESTING_DEPTH = 6
+	private val regexTokenPlaceholder = Regex("\\{([a-zA-Z0-9_.]+)\\}")
 
 	private val regexNestedQuantifierGuard = Pattern.compile("(\\([^)]*[+*][^)]*\\))[+*?]")
 
@@ -405,8 +407,10 @@ object ContextTemplateEngine {
 		if (!stringTemplate.contains('{')) return stringTemplate
 
 		val dateEvent = Date(objContext.longTimestampMs)
-		val mapTokens = mutableMapOf(
-			// Set metadata
+		val mapSystemTokens = mutableMapOf(
+			// App & Set metadata
+			"app_name" to objContext.stringAppName.ifBlank { "Triggered Device Actions" },
+			"app_version" to objContext.stringAppVersion,
 			"set_name" to stringSetName,
 			"set_description" to stringSetDescription,
 			// Trigger event details
@@ -434,24 +438,53 @@ object ContextTemplateEngine {
 			"datetime" to SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(dateEvent)
 		)
 
-		// Merge user-defined custom tokens (system built-in keys take precedence)
+		objContext.listRegexGroups.forEachIndexed { intIdx, stringGroup ->
+			mapSystemTokens["trigger_match_${intIdx + 1}"] = stringGroup
+		}
+
+		// Collect user-defined custom tokens (system built-in keys take precedence)
+		val mapRawCustom = linkedMapOf<String, String>()
 		val mapAllCustom = objContext.mapCustomTokens + mapCustomTokens
 		for ((stringCustomKey, stringCustomVal) in mapAllCustom) {
-			if (stringCustomKey !in mapTokens) {
-				mapTokens[stringCustomKey] = stringCustomVal
+			if (stringCustomKey !in mapSystemTokens) {
+				mapRawCustom[stringCustomKey] = stringCustomVal
 			}
 		}
 
-		objContext.listRegexGroups.forEachIndexed { intIdx, stringGroup ->
-			mapTokens["trigger_match_${intIdx + 1}"] = stringGroup
+		// Resolve nested {tokens} inside custom token values (cycle-safe, depth-bounded, without re-expanding system values)
+		val mapResolvedCustomCache = mutableMapOf<String, String>()
+		fun resolveTokenValue(stringKey: String, setVisited: MutableSet<String>, intDepth: Int): String? {
+			mapSystemTokens[stringKey]?.let { return it }
+			mapResolvedCustomCache[stringKey]?.let { return it }
+			val stringRawVal = mapRawCustom[stringKey] ?: return null
+			if (!stringRawVal.contains('{') || intDepth >= INT_MAX_TOKEN_NESTING_DEPTH) {
+				return stringRawVal
+			}
+			if (!setVisited.add(stringKey)) {
+				return "{$stringKey}"
+			}
+			val stringExpanded = regexTokenPlaceholder.replace(stringRawVal) { objMatch ->
+				val stringNestedKey = objMatch.groupValues[1]
+				resolveTokenValue(stringNestedKey, setVisited, intDepth + 1) ?: objMatch.value
+			}
+			setVisited.remove(stringKey)
+			if (setVisited.isEmpty()) {
+				mapResolvedCustomCache[stringKey] = stringExpanded
+			}
+			return stringExpanded
 		}
 
-		var stringOutput = stringTemplate
-		for ((stringKey, stringRawVal) in mapTokens) {
-			val stringSafeVal = if (boolJsonEscapeValues) escapeJsonValue(stringRawVal) else stringRawVal
-			stringOutput = stringOutput.replace("{$stringKey}", stringSafeVal)
+		return regexTokenPlaceholder.replace(stringTemplate) { objMatch ->
+			val stringKey = objMatch.groupValues[1]
+			val stringRawVal = resolveTokenValue(stringKey, mutableSetOf(), 0)
+			if (stringRawVal == null) {
+				objMatch.value
+			} else if (boolJsonEscapeValues) {
+				escapeJsonValue(stringRawVal)
+			} else {
+				stringRawVal
+			}
 		}
-		return stringOutput
 	}
 
 	private fun escapeJsonValue(stringRaw: String): String {
@@ -477,21 +510,38 @@ object ContextTemplateEngine {
 	 *
 	 * @param objTrigger Trigger instance.
 	 * @param listGeofences Available geofences to resolve names.
+	 * @param listUserTokens Optional user tokens to resolve Geofence group, Battery, and Time token labels.
 	 * @return Readable summary string.
 	 */
-	fun getTriggerSummary(objTrigger: SetTrigger, listGeofences: List<GeofenceArea> = emptyList()): String {
+	fun getTriggerSummary(
+		objTrigger: SetTrigger,
+		listGeofences: List<GeofenceArea> = emptyList(),
+		listUserTokens: List<UserToken> = emptyList()
+	): String {
 		return when (objTrigger) {
 			is SetTrigger.GeofenceTrigger -> {
 				val stringGeo = if (objTrigger.stringGeofenceId.isBlank()) {
 					"Any Location"
 				} else {
-					listGeofences.find { it.stringId == objTrigger.stringGeofenceId }?.stringName ?: "Geofence"
+					listGeofences.find { it.stringId == objTrigger.stringGeofenceId }?.stringName
+						?: TokenKeyHelper.findTokenByReference(objTrigger.stringGeofenceId, listUserTokens)?.stringDisplayName
+						?: "Geofence"
 				}
 				"Geofence: $stringGeo (${objTrigger.transitionMode.name})"
 			}
 			is SetTrigger.TimeScheduleTrigger -> {
 				if (objTrigger.boolIsInterval) {
 					"Every ${objTrigger.intIntervalMinutes}m"
+				} else if (objTrigger.stringTimeToken.isNotBlank()) {
+					val pairTime = TokenKeyHelper.resolveTimeToken(objTrigger.stringTimeToken, listUserTokens)
+					val stringDetail = if (pairTime != null) {
+						String.format(Locale.US, " (%02d:%02d)", pairTime.first, pairTime.second)
+					} else if (listUserTokens.isNotEmpty()) {
+						" (${TokenKeyHelper.UNDEFINED_PLACEHOLDER})"
+					} else {
+						""
+					}
+					"At ${objTrigger.stringTimeToken}$stringDetail"
 				} else {
 					String.format(Locale.US, "At %02d:%02d", objTrigger.intHour, objTrigger.intMinute)
 				}
@@ -520,7 +570,17 @@ object ContextTemplateEngine {
 				if (objTrigger.bodyMatchMode == TextMatchMode.OTP_PRESET) "SMS Received (OTP)"
 				else "SMS Received (${objTrigger.contactFilterMode.name})"
 			}
-			is SetTrigger.BatteryStatusTrigger -> "Battery ${objTrigger.thresholdOperator.name} ${objTrigger.intBatteryPercent}%"
+			is SetTrigger.BatteryStatusTrigger -> {
+				val stringTarget = if (objTrigger.stringBatteryPercentToken.isNotBlank()) {
+					val doubleVal = TokenKeyHelper.resolveNumberToken(objTrigger.stringBatteryPercentToken, listUserTokens)
+					if (doubleVal != null) "${objTrigger.stringBatteryPercentToken} (${doubleVal.toInt()}%)"
+					else if (listUserTokens.isNotEmpty()) "${objTrigger.stringBatteryPercentToken} (${TokenKeyHelper.UNDEFINED_PLACEHOLDER})"
+					else objTrigger.stringBatteryPercentToken
+				} else {
+					"${objTrigger.intBatteryPercent}%"
+				}
+				"Battery ${objTrigger.thresholdOperator.name} $stringTarget"
+			}
 			is SetTrigger.ChargingStateTrigger -> if (objTrigger.boolOnChargingConnected) "Plugged In (${objTrigger.sourceFilter.name})" else "Unplugged"
 			is SetTrigger.NotificationReceivedTrigger -> {
 				val stringFilter = if (objTrigger.bodyMatchMode == TextMatchMode.OTP_PRESET) "OTP Code" else objTrigger.bodyMatchMode.name
@@ -542,30 +602,40 @@ object ContextTemplateEngine {
 	 *
 	 * @param objCondition Condition instance.
 	 * @param listGeofences Available geofences to resolve names.
+	 * @param listUserTokens Optional user tokens to resolve Geofence group, Battery, and Time token labels.
 	 * @return Readable summary string.
 	 */
-	fun getConditionSummary(objCondition: SetCondition, listGeofences: List<GeofenceArea> = emptyList()): String {
+	fun getConditionSummary(
+		objCondition: SetCondition,
+		listGeofences: List<GeofenceArea> = emptyList(),
+		listUserTokens: List<UserToken> = emptyList()
+	): String {
 		val stringPrefix = if (objCondition.boolInvert) "NOT " else ""
 		val stringCore = when (objCondition) {
 			is SetCondition.GeofenceCondition -> {
 				val stringGeo = if (objCondition.stringGeofenceId.isBlank()) {
 					"Any Location"
 				} else {
-					listGeofences.find { it.stringId == objCondition.stringGeofenceId }?.stringName ?: "Geofence"
+					listGeofences.find { it.stringId == objCondition.stringGeofenceId }?.stringName
+						?: TokenKeyHelper.findTokenByReference(objCondition.stringGeofenceId, listUserTokens)?.stringDisplayName
+						?: "Geofence"
 				}
 				val stringDir = if (objCondition.boolInside) "Inside" else "Outside"
 				"$stringDir $stringGeo"
 			}
 			is SetCondition.TimeCondition -> {
 				if (objCondition.boolUseTimeWindow) {
-					String.format(
-						Locale.US,
-						"Time %02d:%02d–%02d:%02d",
-						objCondition.intStartHour,
-						objCondition.intStartMinute,
-						objCondition.intEndHour,
-						objCondition.intEndMinute
-					)
+					val stringStart = if (objCondition.stringStartTimeToken.isNotBlank()) {
+						objCondition.stringStartTimeToken
+					} else {
+						String.format(Locale.US, "%02d:%02d", objCondition.intStartHour, objCondition.intStartMinute)
+					}
+					val stringEnd = if (objCondition.stringEndTimeToken.isNotBlank()) {
+						objCondition.stringEndTimeToken
+					} else {
+						String.format(Locale.US, "%02d:%02d", objCondition.intEndHour, objCondition.intEndMinute)
+					}
+					"Time $stringStart–$stringEnd"
 				} else {
 					"Selected Days/Months"
 				}
@@ -586,7 +656,17 @@ object ContextTemplateEngine {
 			is SetCondition.MediaPlayingCondition -> if (objCondition.boolRequirePlaying) "Media Playing" else "Media Not Playing"
 			is SetCondition.OngoingCallCondition -> if (objCondition.boolRequireInCall) "Ongoing Call" else "No Active Call"
 			is SetCondition.DndStatusCondition -> "DnD: ${objCondition.dndConditionMode.name}"
-			is SetCondition.BatteryStatusCondition -> "Battery ${objCondition.thresholdOperator.name} ${objCondition.intBatteryPercent}%"
+			is SetCondition.BatteryStatusCondition -> {
+				val stringTarget = if (objCondition.stringBatteryPercentToken.isNotBlank()) {
+					val doubleVal = TokenKeyHelper.resolveNumberToken(objCondition.stringBatteryPercentToken, listUserTokens)
+					if (doubleVal != null) "${objCondition.stringBatteryPercentToken} (${doubleVal.toInt()}%)"
+					else if (listUserTokens.isNotEmpty()) "${objCondition.stringBatteryPercentToken} (${TokenKeyHelper.UNDEFINED_PLACEHOLDER})"
+					else objCondition.stringBatteryPercentToken
+				} else {
+					"${objCondition.intBatteryPercent}%"
+				}
+				"Battery ${objCondition.thresholdOperator.name} $stringTarget"
+			}
 			is SetCondition.ChargingCondition -> if (objCondition.boolRequireCharging) "Charging (${objCondition.sourceFilter.name})" else "Discharging"
 			is SetCondition.AppRunningCondition -> "App Open: ${objCondition.stringPackageName.substringAfterLast('.').ifBlank { "Unset" }}"
 		}

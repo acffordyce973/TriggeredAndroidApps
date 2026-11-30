@@ -330,6 +330,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 		}
 	}
 
+	/**
+	 * Serializes a single [ActionSet] into shareable JSON text.
+	 *
+	 * @param objSet Target Action Set.
+	 * @return Pretty-printed JSON string.
+	 */
+	fun exportSingleActionSetJson(objSet: ActionSet): String {
+		return objRepo.exportSingleActionSetJson(objSet)
+	}
+
+	/**
+	 * Imports one or more [ActionSet] definitions from a JSON string (envelope, array, or single object).
+	 *
+	 * @param stringJson Raw JSON text.
+	 * @param onResult Callback with the count of imported sets (`-1` on parse error).
+	 */
+	fun importActionSets(stringJson: String, onResult: (Int) -> Unit) {
+		viewModelScope.launch {
+			val intCount = objRepo.importActionSetsJson(stringJson)
+			onResult(intCount)
+		}
+	}
+
 	private data class Quintuple<A, B, C, D, E>(
 		val first: A,
 		val second: B,

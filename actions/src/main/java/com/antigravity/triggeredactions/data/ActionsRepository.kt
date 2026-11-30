@@ -3,6 +3,7 @@ package com.antigravity.triggeredactions.data
 import android.content.Context
 import android.util.Log
 import com.antigravity.triggeredactions.model.ActionSet
+import com.antigravity.triggeredactions.model.ActionSetShareEnvelope
 import com.antigravity.triggeredactions.model.ActionsConfigData
 import com.antigravity.triggeredactions.model.AppRunningCheckMode
 import com.antigravity.triggeredactions.model.AppSettings
@@ -584,6 +585,66 @@ class ActionsRepository private constructor(private val appContext: Context) {
 		objEnvelope.listGeofences.size
 	}
 
+	/**
+	 * Exports a single [ActionSet] as a clean, shareable JSON [ActionSetShareEnvelope].
+	 *
+	 * @param objSet Target Action Set to export.
+	 * @return Pretty-printed JSON string suitable for sharing or AI editing.
+	 */
+	fun exportSingleActionSetJson(objSet: ActionSet): String {
+		return exportActionSetToJson(objSet)
+	}
+
+	/**
+	 * Imports one or more [ActionSet] definitions from a shared or AI-generated JSON string.
+	 * Accepts an [ActionSetShareEnvelope], a single bare [ActionSet] JSON object, or a JSON array of [ActionSet]s.
+	 * Imported sets receive fresh UUIDs so existing sets are never accidentally overwritten.
+	 * Any optional `listReferencedTokens` not yet defined locally are also merged (applying cross-device per-device rules).
+	 *
+	 * @param stringJson Raw JSON text.
+	 * @return Number of Action Sets imported, or `-1` on parse error.
+	 */
+	suspend fun importActionSetsJson(stringJson: String): Int = withContext(Dispatchers.IO) {
+		ensureLoaded()
+		val objParsed = parseActionSetsShareJson(stringJson) ?: return@withContext -1
+		if (objParsed.listActionSets.isEmpty()) return@withContext 0
+
+		val objSnapshot = objMutex.withLock {
+			val listCurrentSets = _flowActionSets.value.toMutableList()
+			for (objImportedSet in objParsed.listActionSets) {
+				val objCleanSet = objImportedSet.copy(
+					stringId = UUID.randomUUID().toString(),
+					stringName = objImportedSet.stringName.ifBlank { "Imported Action Set" }
+				)
+				listCurrentSets.add(objCleanSet)
+			}
+			_flowActionSets.value = listCurrentSets
+
+			if (objParsed.listReferencedTokens.isNotEmpty()) {
+				val listExistingTokens = _flowUserTokens.value
+				val setExistingKeys = listExistingTokens.map { TokenKeyHelper.normalizeTokenKey(it.stringKey) }.toSet()
+				val listNewCandidates = objParsed.listReferencedTokens.filter {
+					TokenKeyHelper.normalizeTokenKey(it.stringKey) !in setExistingKeys
+				}
+				if (listNewCandidates.isNotEmpty()) {
+					val listProcessedNew = TokenKeyHelper.applyPerDeviceImport(
+						listImported = listNewCandidates,
+						listExistingLocal = listExistingTokens,
+						boolSameDevice = false,
+						boolKeepExistingLocalValues = true
+					)
+					syncProjectedFlowsFromTokens(listExistingTokens + listProcessedNew)
+				}
+			}
+
+			val objUpdated = currentSnapshot()
+			saveConfigInternal(objUpdated)
+			objUpdated
+		}
+		notifySchedulers(objSnapshot)
+		objParsed.listActionSets.size
+	}
+
 
 	// ---- Built-In Disabled Example Action Sets ----
 
@@ -595,6 +656,71 @@ class ActionsRepository private constructor(private val appContext: Context) {
 			prettyPrint = true
 			encodeDefaults = true
 			classDiscriminator = "type"
+		}
+
+		/**
+		 * Serializes a single [ActionSet] into a portable [ActionSetShareEnvelope] JSON string.
+		 *
+		 * @param objSet Action set to export.
+		 * @param listReferencedTokens Optional referenced custom tokens to bundle.
+		 * @return Pretty-printed JSON string.
+		 */
+		fun exportActionSetToJson(
+			objSet: ActionSet,
+			listReferencedTokens: List<UserToken> = emptyList()
+		): String {
+			val objEnvelope = ActionSetShareEnvelope(
+				listActionSets = listOf(objSet),
+				listReferencedTokens = listReferencedTokens
+			)
+			return jsonSerializer.encodeToString(objEnvelope)
+		}
+
+		/**
+		 * Parses a shared or AI-authored Action Set JSON payload into an [ActionSetShareEnvelope].
+		 * Accepts:
+		 * 1. An [ActionSetShareEnvelope] (`{ "listActionSets": [...] }`)
+		 * 2. A JSON array of [ActionSet]s (`[ { "stringName": "..." }, ... ]`)
+		 * 3. A single bare [ActionSet] JSON object (`{ "stringName": "..." }`)
+		 *
+		 * @param stringRawJson Raw JSON text (optional markdown code fences are automatically stripped).
+		 * @return Parsed [ActionSetShareEnvelope], or null if invalid JSON.
+		 */
+		fun parseActionSetsShareJson(stringRawJson: String): ActionSetShareEnvelope? {
+			var stringTrimmed = stringRawJson.trim()
+			if (stringTrimmed.startsWith("```")) {
+				stringTrimmed = stringTrimmed
+					.removePrefix("```json")
+					.removePrefix("```JSON")
+					.removePrefix("```")
+					.trim()
+				if (stringTrimmed.endsWith("```")) {
+					stringTrimmed = stringTrimmed.removeSuffix("```").trim()
+				}
+			}
+			if (stringTrimmed.isEmpty()) return null
+
+			// 1. JSON array of ActionSet
+			if (stringTrimmed.startsWith("[")) {
+				return runCatching {
+					val listSets = jsonSerializer.decodeFromString<List<ActionSet>>(stringTrimmed)
+					ActionSetShareEnvelope(listActionSets = listSets)
+				}.getOrNull()
+			}
+
+			// 2. ActionSetShareEnvelope (or full ActionsConfigData with listActionSets)
+			val objEnvelope = runCatching {
+				jsonSerializer.decodeFromString<ActionSetShareEnvelope>(stringTrimmed)
+			}.getOrNull()
+			if (objEnvelope != null && objEnvelope.listActionSets.isNotEmpty()) {
+				return objEnvelope
+			}
+
+			// 3. Single bare ActionSet object
+			return runCatching {
+				val objSingle = jsonSerializer.decodeFromString<ActionSet>(stringTrimmed)
+				ActionSetShareEnvelope(listActionSets = listOf(objSingle))
+			}.getOrNull()
 		}
 
 		@Volatile

@@ -1,0 +1,215 @@
+package com.antigravity.triggeredactions
+
+import com.antigravity.triggeredactions.data.ActionsRepository
+import com.antigravity.triggeredactions.engine.ConditionEvaluator
+import com.antigravity.triggeredactions.engine.ContextTemplateEngine
+import com.antigravity.triggeredactions.model.ActionSet
+import com.antigravity.triggeredactions.model.BatteryThresholdOperator
+import com.antigravity.triggeredactions.model.LiveDeviceState
+import com.antigravity.triggeredactions.model.SetAction
+import com.antigravity.triggeredactions.model.SetCondition
+import com.antigravity.triggeredactions.model.SetTrigger
+import com.antigravity.triggeredactions.model.TriggerEventContext
+import com.antigravity.triggeredactions.notification.ActionNotificationHelper
+import com.antigravity.triggeredactions.scheduler.ActionAlarmScheduler
+import com.antigravity.triggeredcore.model.TokenType
+import com.antigravity.triggeredcore.model.UserToken
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Unit tests for nested text tokens, `{app_name}`/`{app_version}`, Battery & Time token evaluation,
+ * deterministic Notification overwrite IDs, and portable Action Set JSON export/import.
+ */
+class NewFeaturesTest {
+
+	@Test
+	fun testNestedTextTokensAndAppMetadataAndSafety() {
+		val objCtx = TriggerEventContext(
+			stringAppName = "Triggered Device Actions",
+			stringAppVersion = "v1.7.0",
+			stringTriggerOption = "Home",
+			stringTriggerText = "Untrusted SMS containing {device_name}"
+		)
+		val mapCustom = mapOf(
+			"device_name" to "Pixel 9",
+			"text_loud" to "Loud",
+			"message_device_mode" to "{device_name} is in {text_loud} mode for {trigger_option}.",
+			"cycle_a" to "{cycle_b}",
+			"cycle_b" to "{cycle_a}",
+			"quoted_msg" to "Say \"hi\" on {device_name}"
+		)
+
+		val stringRendered = ContextTemplateEngine.renderTemplate(
+			stringTemplate = "[{app_name} {app_version}] {message_device_mode}",
+			objContext = objCtx,
+			mapCustomTokens = mapCustom
+		)
+		assertEquals("[Triggered Device Actions v1.7.0] Pixel 9 is in Loud mode for Home.", stringRendered)
+
+		// Untrusted runtime trigger_text must NOT recursively expand custom tokens
+		val stringInjectionSafe = ContextTemplateEngine.renderTemplate(
+			stringTemplate = "SMS: {trigger_text}",
+			objContext = objCtx,
+			mapCustomTokens = mapCustom
+		)
+		assertEquals("SMS: Untrusted SMS containing {device_name}", stringInjectionSafe)
+
+		// Cycle terminates cleanly
+		val stringCycle = ContextTemplateEngine.renderTemplate(
+			stringTemplate = "{cycle_a}",
+			objContext = objCtx,
+			mapCustomTokens = mapCustom
+		)
+		assertEquals("{cycle_a}", stringCycle)
+
+		// JSON escaping happens exactly once on the resolved nested value
+		val stringJson = ContextTemplateEngine.renderTemplate(
+			stringTemplate = "{\"text\":\"{quoted_msg}\"}",
+			objContext = objCtx,
+			boolJsonEscapeValues = true,
+			mapCustomTokens = mapCustom
+		)
+		assertEquals("{\"text\":\"Say \\\"hi\\\" on Pixel 9\"}", stringJson)
+	}
+
+	@Test
+	fun testBatteryConditionWithNumberTokenAndUndefinedPerDeviceToken() {
+		val objPhoneMax = UserToken(
+			stringKey = "max_battery",
+			stringDisplayName = "Max Battery",
+			enumType = TokenType.NUMBER,
+			boolPerDevice = true,
+			boolIsUndefined = false,
+			stringTextValue = "80"
+		)
+		val objUndefinedMax = UserToken(
+			stringKey = "max_battery",
+			stringDisplayName = "Max Battery",
+			enumType = TokenType.NUMBER,
+			boolPerDevice = true,
+			boolIsUndefined = true,
+			stringTextValue = ""
+		)
+
+		val objCond = SetCondition.BatteryStatusCondition(
+			thresholdOperator = BatteryThresholdOperator.GREATER_THAN_OR_EQUAL,
+			intBatteryPercent = 50,
+			stringBatteryPercentToken = "{max_battery}"
+		)
+		val objState82 = LiveDeviceState(intBatteryPercent = 82)
+		val objState75 = LiveDeviceState(intBatteryPercent = 75)
+
+		assertTrue(
+			ConditionEvaluator.evaluateSingleCondition(objCond, objState82, emptyList(), listUserTokens = listOf(objPhoneMax))
+		)
+		assertFalse(
+			ConditionEvaluator.evaluateSingleCondition(objCond, objState75, emptyList(), listUserTokens = listOf(objPhoneMax))
+		)
+		// Undefined per-device token safely evaluates to false
+		assertFalse(
+			ConditionEvaluator.evaluateSingleCondition(objCond, objState82, emptyList(), listUserTokens = listOf(objUndefinedMax))
+		)
+	}
+
+	@Test
+	fun testTimeConditionAndAlarmSchedulerWithTimeToken() {
+		val objStart = UserToken(
+			stringKey = "time_day_start",
+			stringDisplayName = "Day Start",
+			enumType = TokenType.TIME,
+			stringTextValue = "08:00"
+		)
+		val objEnd = UserToken(
+			stringKey = "time_day_end",
+			stringDisplayName = "Day End",
+			enumType = TokenType.TIME,
+			stringTextValue = "21:30"
+		)
+		val objUndefined = UserToken(
+			stringKey = "time_day_start",
+			stringDisplayName = "Day Start",
+			enumType = TokenType.TIME,
+			boolPerDevice = true,
+			boolIsUndefined = true
+		)
+
+		val objCond = SetCondition.TimeCondition(
+			boolUseTimeWindow = true,
+			stringStartTimeToken = "{time_day_start}",
+			stringEndTimeToken = "{time_day_end}"
+		)
+		val objStateNoon = LiveDeviceState(intHour = 12, intMinute = 0)
+		val objStateEarly = LiveDeviceState(intHour = 7, intMinute = 30)
+
+		assertTrue(
+			ConditionEvaluator.evaluateSingleCondition(objCond, objStateNoon, emptyList(), listUserTokens = listOf(objStart, objEnd))
+		)
+		assertFalse(
+			ConditionEvaluator.evaluateSingleCondition(objCond, objStateEarly, emptyList(), listUserTokens = listOf(objStart, objEnd))
+		)
+		assertFalse(
+			ConditionEvaluator.evaluateSingleCondition(objCond, objStateNoon, emptyList(), listUserTokens = listOf(objUndefined, objEnd))
+		)
+
+		val objTrig = SetTrigger.TimeScheduleTrigger(boolIsInterval = false, stringTimeToken = "{time_day_start}")
+		assertTrue(ActionAlarmScheduler.computeNextFireTimeMs(objTrig, 1_700_000_000_000L, listOf(objStart)) > 0L)
+		assertEquals(-1L, ActionAlarmScheduler.computeNextFireTimeMs(objTrig, 1_700_000_000_000L, listOf(objUndefined)))
+	}
+
+	@Test
+	fun testNotificationOverwriteIdDeterminism() {
+		val intIdA = ActionNotificationHelper.resolveNotificationId("device_mode")
+		val intIdB = ActionNotificationHelper.resolveNotificationId("device_mode")
+		val intIdOther = ActionNotificationHelper.resolveNotificationId("battery_alert")
+
+		assertEquals(intIdA, intIdB)
+		assertTrue(intIdA >= 10_000)
+		assertTrue(intIdA != intIdOther)
+		assertTrue(intIdA != ActionNotificationHelper.NOTIFICATION_ID_MONITOR)
+		assertTrue(intIdA != ActionNotificationHelper.NOTIFICATION_ID_EXECUTION)
+	}
+
+	@Test
+	fun testActionSetJsonExportAndImportFormats() {
+		val objOriginal = ActionSet(
+			stringName = "Charge Limit Alert",
+			stringDescription = "Uses {max_battery} and overwrites notification.",
+			boolIsEnabled = false,
+			listTriggers = listOf(
+				SetTrigger.BatteryStatusTrigger(
+					thresholdOperator = BatteryThresholdOperator.RISES_AT_OR_ABOVE,
+					intBatteryPercent = 80,
+					stringBatteryPercentToken = "{max_battery}"
+				)
+			),
+			listActions = listOf(
+				SetAction.SendNotificationAction(
+					stringTitleTemplate = "{app_name} {app_version}",
+					stringMessageTemplate = "Reached {device_battery}",
+					stringNotificationIdKey = "charge_limit"
+				)
+			)
+		)
+
+		val stringExported = ActionsRepository.exportActionSetToJson(objOriginal)
+		val objEnvelope = ActionsRepository.parseActionSetsShareJson(stringExported)
+		assertNotNull(objEnvelope)
+		assertEquals(1, objEnvelope!!.listActionSets.size)
+		assertEquals("Charge Limit Alert", objEnvelope.listActionSets[0].stringName)
+
+		// Also accepts markdown-fenced JSON from AI responses
+		val objFromFenced = ActionsRepository.parseActionSetsShareJson("```json\n$stringExported\n```")
+		assertNotNull(objFromFenced)
+		assertEquals(1, objFromFenced!!.listActionSets.size)
+
+		// Also accepts a single bare ActionSet object
+		val stringBare = """{"stringName":"Bare AI Set","boolIsEnabled":false,"listTriggers":[],"listConditions":[],"listActions":[]}"""
+		val objBare = ActionsRepository.parseActionSetsShareJson(stringBare)
+		assertNotNull(objBare)
+		assertEquals("Bare AI Set", objBare!!.listActionSets[0].stringName)
+	}
+}

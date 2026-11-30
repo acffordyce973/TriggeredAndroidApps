@@ -192,4 +192,86 @@ class CoreTokenTests {
 		val setGeoByPlaceholder = TokenKeyHelper.expandGeofenceSelection("{safe_places}", listTokens)
 		assertEquals(setOf("geo-home", "geo-parents"), setGeoByPlaceholder)
 	}
+
+	@Test
+	fun testTimeDateDatetimeAndNumericTokenHelpersAndGeofenceGroupDisplay() {
+		assertTrue(TokenKeyHelper.isReservedKey("app_name"))
+		assertTrue(TokenKeyHelper.isReservedKey("app_version"))
+
+		val objHospital = UserToken(
+			stringId = "geo-hosp",
+			stringKey = "city_hospital",
+			stringDisplayName = "City Hospital",
+			enumType = TokenType.GEOFENCE,
+			objGeofence = CoreGeofenceData(51.5, -0.1, 200f)
+		)
+		val objDoctor = UserToken(
+			stringId = "geo-doc",
+			stringKey = "local_gp",
+			stringDisplayName = "Local GP",
+			enumType = TokenType.GEOFENCE,
+			objGeofence = CoreGeofenceData(51.51, -0.11, 100f)
+		)
+		val objMedicalGroup = UserToken(
+			stringId = "grp-med",
+			stringKey = "medical_centre",
+			stringDisplayName = "Medical Centre",
+			enumType = TokenType.LIST,
+			enumListItemKind = CoreListItemKind.GEOFENCE,
+			listValues = listOf("geo-hosp", "geo-doc")
+		)
+		val objMaxBatDefined = UserToken(
+			stringKey = "max_battery",
+			stringDisplayName = "Max Battery",
+			enumType = TokenType.NUMBER,
+			boolPerDevice = true,
+			boolIsUndefined = false,
+			stringTextValue = "80"
+		)
+		val objMaxBatUndefined = UserToken(
+			stringKey = "tablet_battery",
+			stringDisplayName = "Tablet Battery",
+			enumType = TokenType.NUMBER,
+			boolPerDevice = true,
+			boolIsUndefined = true,
+			stringTextValue = ""
+		)
+		val objDayStart = UserToken(
+			stringKey = "time_day_start",
+			stringDisplayName = "Time Day Start",
+			enumType = TokenType.TIME,
+			stringTextValue = "07:30"
+		)
+		val objTripDate = UserToken(
+			stringKey = "trip_date",
+			stringDisplayName = "Trip Date",
+			enumType = TokenType.DATE,
+			stringTextValue = "2026-12-25"
+		)
+		val objApptDt = UserToken(
+			stringKey = "appt_dt",
+			stringDisplayName = "Appointment",
+			enumType = TokenType.DATETIME,
+			stringTextValue = "2026-12-25 09:15"
+		)
+
+		val listTokens = listOf(
+			objHospital, objDoctor, objMedicalGroup,
+			objMaxBatDefined, objMaxBatUndefined, objDayStart, objTripDate, objApptDt
+		)
+
+		// Human-readable geofence group summary & template resolution
+		assertEquals("Geofence Locations (2): City Hospital, Local GP", objMedicalGroup.getDisplaySummary(listTokens))
+		val mapResolved = TokenKeyHelper.resolveTokenMap(listTokens)
+		assertEquals("City Hospital, Local GP", mapResolved["medical_centre"])
+		assertEquals("07:30", mapResolved["time_day_start"])
+		assertEquals("2026-12-25", mapResolved["trip_date"])
+		assertEquals("2026-12-25 09:15", mapResolved["appt_dt"])
+
+		// Number & Time resolution including [undefined] per-device handling
+		assertEquals(80.0, TokenKeyHelper.resolveNumberToken("{max_battery}", listTokens))
+		assertEquals(null, TokenKeyHelper.resolveNumberToken("{tablet_battery}", listTokens))
+		assertEquals(7 to 30, TokenKeyHelper.resolveTimeToken("{time_day_start}", listTokens))
+		assertEquals(null, TokenKeyHelper.resolveTimeToken("{missing_time}", listTokens))
+	}
 }

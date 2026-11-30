@@ -12,15 +12,16 @@ A unified, multi-module Android monorepo containing two independent, battery-eff
 Both apps share the `:core` library (`com.antigravity.triggeredcore`), providing:
 
 - **Dedicated `Tokens` Tab (`Status` | `Sets` | `Tokens` | `Rules` | `Settings`):**
-	- Define reusable, forced-lowercase `{token}` variables of multiple types:
+	- Define reusable, forced-lowercase `{token}` variables of multiple types (with one-tap **Duplicate**, **Edit**, and **Delete** on each card):
 		- **Geofence** (`{home}`, `{work}`) — Interactive OpenStreetMap + Leaflet picker; usable in Geofence triggers/conditions (alongside `"Any"`) and in templates (`{home}`, `{home.lat}`, `{home.lng}`, `{home.radius}`).
-		- **Text** (`{device_name}`) — Reusable custom strings across notifications, webhooks, SMS, ShareX uploads, and deep links.
-		- **Number** (`{low_battery}`) — Reusable numeric values.
+		- **Text** (`{device_name}`, `{message_device_mode}`) — Reusable custom strings across notifications, webhooks, SMS, ShareX uploads, and deep links; supports **nesting other custom or system `{tokens}`** inside a Text token value (e.g. `"{device_name} is in {text_loud} mode for {trigger_option}."`) with cycle and injection protection.
+		- **Number** (`{max_battery}`) — Reusable numeric values usable in templates and inline in Battery Percentage triggers & conditions (safely handling `[undefined]` per-device tokens).
+		- **Time** (`{time_day_start}`), **Date** (`{trip_start_date}`), & **Date & Time** — Reusable `HH:mm`, `YYYY-MM-DD`, and `YYYY-MM-DD HH:mm` tokens with native pickers; `Time` tokens can be selected inline in Time Schedule triggers and Time Window conditions as well as in templates.
 		- **File Path** (`{screenshots_dir}`) — Portable `/storage/emulated/0/...` paths with file browser.
 		- **Sound** *(Actions)* (`{alert_chime}`) — System ringtone (by Alarm/Notification/Ring/Media channel) or portable audio file path with per-device validity verification.
 		- **Webhook** *(Actions)* (`{discord_alerts}`) — Reusable Discord rich-embed or generic HTTP REST endpoints.
 		- **ShareX** *(Actions)* (`{my_sharex}`) — Reusable ShareX (`.sxcu`) uploaders with JSON/file import.
-		- **List / Array** (`{otp_excluded_apps}`, `{trusted_wifi}`, `{safe_places}`, `{family_numbers}`, `{portrait_folders}`) — Reusable lists of Installed Apps, Geofence Locations, Phone Numbers, Text/SSID/Bluetooth/Keyword entries, or Per-Device Wallpaper Folders; supports `{token}` expansion across triggers/conditions/folders and `{token.count}` in templates.
+		- **List / Token Group** (`{medical_centre}`, `{otp_excluded_apps}`, `{trusted_wifi}`, `{family_numbers}`, `{portrait_folders}`) — Reusable groups/lists of Geofence tokens (including nested groups), Installed Apps, Phone Numbers, Text/SSID/Bluetooth/Keyword entries, or Per-Device Wallpaper Folders; supports `{token}` expansion across triggers/conditions/folders, human-readable Geofence group summaries, and `{token.count}` in templates.
 - **Per-Device Tokens (`[undefined]` Support):**
 	- Any token can be marked **Per-Device**.
 	- When exporting a configuration and importing it onto a **different device**, per-device tokens keep their `{token}` key and all set references intact, while new per-device tokens are automatically cleared to **`[undefined]`** (and existing local per-device values on that device can be preserved when syncing updates).
@@ -49,10 +50,12 @@ Add `https://github.com/acffordyce973/TriggeredAndroidApps` to Obtainium twice (
 ## 🧩 Module Highlights
 
 ### 1. Triggered Device Actions (`:actions`)
-- **17 Triggers:** Geofence Location (specific or `"Any"`), Time Schedule / Interval, Device Booted, Notification Posted / Dismissed (with hardened `OTP_PRESET` extractor & Excluded Apps), Battery Level, Charging / Plugged In (`AC`/`USB`/`Wireless`/`Dock`), Wi-Fi Connected/Disconnected, Mobile Data, Bluetooth Device, Screen On/Off/Unlocked, Incoming/Ongoing/Missed Phone Call, Incoming SMS, Media Playing, App Opened/Closed, Quick Settings Tile.
-- **13 Conditions:** Geofence (`Any` or specific), Time Range (overnight wraparound), Days of Week, Months, Battery Level, Charging State, Wi-Fi, Mobile Data, Bluetooth, Screen/Lock State, Do Not Disturb State, Active App, Active Notification — combined with `ALL_AND` / `ANY_OR` and per-condition `NOT` inversion.
-- **12 Actions:** Play Sound (via Sound Tokens), Send Notification, Set Do Not Disturb (`targetSdk = 34`), Set Screen Brightness, End Call, Send SMS, Send Webhook (Discord / HTTP), ShareX Upload, Start App, Start App Shortcut, Start App Activity / Deep Link, Wait / Wait-For-Call-End.
-- **Unified Token Engine & Interactive Token Reference:** Searchable nearly full-screen **Token Guide & Examples** dialog showing built-in `{set_*}`, `{trigger*}`, `{device_*}`, `{action_upload_url}`, `{date}`/`{time}`/`{datetime}` plus all custom user `{tokens}`, alongside focus-clearing example placeholders on all action fields.
+- **17 Triggers:** Geofence Location (specific, `"Any"`, or `{geofence_group}`), Time Schedule / Interval (fixed or `{time_token}`), Device Booted, Notification Posted / Dismissed (with hardened `OTP_PRESET` extractor & Excluded Apps), Battery Level (fixed or `{number_token}`), Charging / Plugged In (`AC`/`USB`/`Wireless`/`Dock`), Wi-Fi Connected/Disconnected, Mobile Data, Bluetooth Device, Screen On/Off/Unlocked, Incoming/Ongoing/Missed Phone Call, Incoming SMS, Media Playing, App Opened/Closed, Quick Settings Tile.
+- **13 Conditions:** Geofence (`Any`, specific, or `{geofence_group}`), Time Range (overnight wraparound, fixed or `{time_token}`), Days of Week, Months, Battery Level (fixed or `{number_token}`), Charging State, Wi-Fi, Mobile Data, Bluetooth, Screen/Lock State, Do Not Disturb State, Active App, Active Notification — combined with `ALL_AND` / `ANY_OR` and per-condition `NOT` inversion.
+- **12 Actions:** Play Sound (via Sound Tokens), Send Notification (with optional **Notification ID** to overwrite/replace notifications across sets), Set Do Not Disturb (`targetSdk = 34`), Set Screen Brightness, End Call, Send SMS, Send Webhook (Discord / HTTP), ShareX Upload, Start App, Start App Shortcut, Start App Activity / Deep Link, Wait / Wait-For-Call-End.
+- **Unified Token Engine & Interactive Token Reference:** Searchable nearly full-screen **Token Guide & Examples** dialog showing built-in `{app_name}`, `{app_version}`, `{set_*}`, `{trigger*}`, `{device_*}`, `{action_upload_url}`, `{date}`/`{time}`/`{datetime}` plus all custom user `{tokens}` (with nested token expansion), alongside focus-clearing example placeholders on all action fields.
+- **Per-Set JSON Export, Import & AI Authoring:** Export any individual Action Set directly from its card as portable JSON (Copy or Share), and import shared or AI-authored sets via paste or `.json` file. See the complete AI-readable schema reference in [docs/ACTION_SET_JSON_SCHEMA.md](docs/ACTION_SET_JSON_SCHEMA.md).
+- **Safe Set Management:** Confirmation prompt ("Are you sure?") before deleting any Action Set or Wallpaper Folder Set.
 
 ### 2. Triggered Live Wallpaper (`:wallpaper`)
 - **Triggers:** Time interval, screen rotation, foldable posture change, charging state change, double-tap, Quick Settings Tile, Next Wallpaper Tile.

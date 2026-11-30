@@ -288,6 +288,9 @@ fun MainScreen(
 							TokenType.LIST,
 							TokenType.TEXT,
 							TokenType.NUMBER,
+							TokenType.TIME,
+							TokenType.DATE,
+							TokenType.DATETIME,
 							TokenType.FILE_PATH
 						),
 						setSupportedListKinds = setOf(

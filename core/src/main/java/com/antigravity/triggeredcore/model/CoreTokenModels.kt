@@ -11,14 +11,17 @@ import java.util.UUID
  */
 @Serializable
 enum class TokenType(val stringLabel: String, val stringDescription: String) {
-	TEXT("Text", "Plain text string reusable in notifications, webhooks, and templates (e.g. {device_name})."),
-	NUMBER("Number", "Numeric value reusable in templates and thresholds (e.g. {low_battery})."),
+	TEXT("Text", "Plain text string reusable in notifications, webhooks, and templates — can also nest other {tokens} (e.g. {device_name})."),
+	NUMBER("Number", "Numeric value reusable in templates and thresholds such as Battery % (e.g. {max_battery})."),
+	TIME("Time", "24-hour clock time (HH:mm) reusable in Time triggers, time windows, and templates (e.g. {time_day_start})."),
+	DATE("Date", "Calendar date (YYYY-MM-DD) reusable in templates (e.g. {trip_start_date})."),
+	DATETIME("Date & Time", "Combined date and time (YYYY-MM-DD HH:mm) reusable in templates."),
 	GEOFENCE("Geofence", "GPS location + radius reusable in Geofence triggers, conditions, and templates (e.g. {home})."),
 	SOUND("Sound", "System ringtone or local audio file reusable in Play Sound actions (e.g. {alert_chime})."),
 	WEBHOOK("Webhook", "Discord or generic HTTP REST endpoint reusable in Send Webhook actions."),
 	SHAREX("ShareX", "ShareX (.sxcu) upload endpoint reusable in ShareX Upload actions."),
 	FILE_PATH("File Path", "Device directory or file path reusable in file upload actions and templates."),
-	LIST("List / Array", "Reusable list of apps, geofences, phone numbers, SSIDs, keywords, or folders (e.g. {otp_excluded_apps}).")
+	LIST("List / Token Group", "Reusable group or list of geofence tokens, apps, phone numbers, SSIDs, keywords, or folders (e.g. {medical_centre}, {otp_excluded_apps}).")
 }
 
 /**
@@ -181,13 +184,17 @@ data class UserToken(
 	/**
 	 * Returns a concise human-readable summary of this token's current value for UI display.
 	 *
+	 * @param listAllTokens Optional list of all tokens used to resolve human-readable names for grouped tokens (such as Geofence groups).
 	 * @return Summary text or `[undefined]` if unconfigured on this device.
 	 */
-	fun getDisplaySummary(): String {
+	fun getDisplaySummary(listAllTokens: List<UserToken> = emptyList()): String {
 		if (boolIsUndefined) return TokenKeyHelper.UNDEFINED_PLACEHOLDER
 		return when (enumType) {
 			TokenType.TEXT -> stringTextValue.ifBlank { "(empty)" }
 			TokenType.NUMBER -> stringTextValue.ifBlank { "0" }
+			TokenType.TIME -> stringTextValue.ifBlank { "(no time set)" }
+			TokenType.DATE -> stringTextValue.ifBlank { "(no date set)" }
+			TokenType.DATETIME -> stringTextValue.ifBlank { "(no date/time set)" }
 			TokenType.FILE_PATH -> stringTextValue.ifBlank { "(no path set)" }
 			TokenType.GEOFENCE -> {
 				val objGeo = objGeofence ?: return TokenKeyHelper.UNDEFINED_PLACEHOLDER
@@ -220,9 +227,15 @@ data class UserToken(
 			TokenType.LIST -> {
 				val intCount = listValues.size
 				if (intCount == 0) {
-					"${enumListItemKind.stringLabel}: (empty list)"
+					"${enumListItemKind.stringLabel}: (empty group)"
 				} else {
-					val stringPreview = listValues.take(3).joinToString(", ")
+					val listDisplayItems = if (enumListItemKind == CoreListItemKind.GEOFENCE && listAllTokens.isNotEmpty()) {
+						val mapById = listAllTokens.associateBy { it.stringId }
+						listValues.map { stringVal -> mapById[stringVal]?.stringDisplayName ?: stringVal }
+					} else {
+						listValues
+					}
+					val stringPreview = listDisplayItems.take(3).joinToString(", ")
 					val stringMore = if (intCount > 3) " +${intCount - 3} more" else ""
 					"${enumListItemKind.stringLabel} ($intCount): $stringPreview$stringMore"
 				}
@@ -257,6 +270,8 @@ object TokenKeyHelper {
 	const val UNDEFINED_PLACEHOLDER = "[undefined]"
 
 	val setReservedSystemKeys: Set<String> = setOf(
+		"app_name",
+		"app_version",
 		"set_name",
 		"set_description",
 		"trigger",
@@ -350,6 +365,7 @@ object TokenKeyHelper {
 	 */
 	fun resolveTokenMap(listTokens: List<UserToken>): Map<String, String> {
 		val mapResolved = linkedMapOf<String, String>()
+		val mapById = listTokens.associateBy { it.stringId }
 		for (objToken in listTokens) {
 			val stringKey = normalizeTokenKey(objToken.stringKey)
 			if (stringKey.isBlank()) continue
@@ -367,7 +383,7 @@ object TokenKeyHelper {
 			}
 
 			when (objToken.enumType) {
-				TokenType.TEXT, TokenType.NUMBER, TokenType.FILE_PATH -> {
+				TokenType.TEXT, TokenType.NUMBER, TokenType.TIME, TokenType.DATE, TokenType.DATETIME, TokenType.FILE_PATH -> {
 					mapResolved[stringKey] = objToken.stringTextValue
 				}
 				TokenType.GEOFENCE -> {
@@ -395,7 +411,12 @@ object TokenKeyHelper {
 						?: objToken.stringDisplayName
 				}
 				TokenType.LIST -> {
-					mapResolved[stringKey] = objToken.listValues.joinToString(", ")
+					val listRenderedItems = if (objToken.enumListItemKind == CoreListItemKind.GEOFENCE) {
+						objToken.listValues.map { stringVal -> mapById[stringVal]?.stringDisplayName ?: stringVal }
+					} else {
+						objToken.listValues
+					}
+					mapResolved[stringKey] = listRenderedItems.joinToString(", ")
 					mapResolved["$stringKey.count"] = objToken.listValues.size.toString()
 				}
 			}
@@ -404,8 +425,73 @@ object TokenKeyHelper {
 	}
 
 	/**
+	 * Looks up a [UserToken] by either its `stringId`, `{token_key}` placeholder, or normalized `stringKey`.
+	 *
+	 * @param stringRef Raw token ID, `{token_key}`, or bare token key.
+	 * @param listTokens All configured [UserToken]s.
+	 * @return Matching [UserToken], or null if not found.
+	 */
+	fun findTokenByReference(stringRef: String, listTokens: List<UserToken>): UserToken? {
+		val stringTrimmed = stringRef.trim()
+		if (stringTrimmed.isEmpty()) return null
+		listTokens.find { it.stringId == stringTrimmed }?.let { return it }
+		val stringKey = if (stringTrimmed.startsWith("{") && stringTrimmed.endsWith("}") && stringTrimmed.length > 2) {
+			normalizeTokenKey(stringTrimmed.substring(1, stringTrimmed.length - 1))
+		} else {
+			normalizeTokenKey(stringTrimmed)
+		}
+		if (stringKey.isBlank()) return null
+		return listTokens.find { normalizeTokenKey(it.stringKey) == stringKey }
+	}
+
+	/**
+	 * Resolves a numeric token reference (by `{key}`, key, or ID) into a [Double].
+	 * Returns `null` if the token is missing, `[undefined]` on this device, or not a valid number.
+	 *
+	 * @param stringTokenRef Token reference such as `{max_battery}` or token ID.
+	 * @param listTokens All configured [UserToken]s.
+	 * @return Resolved numeric value, or null if undefined/invalid.
+	 */
+	fun resolveNumberToken(stringTokenRef: String, listTokens: List<UserToken>): Double? {
+		val objToken = findTokenByReference(stringTokenRef, listTokens) ?: return null
+		if (objToken.boolIsUndefined) return null
+		if (objToken.enumType != TokenType.NUMBER && objToken.enumType != TokenType.TEXT) return null
+		return objToken.stringTextValue.trim().toDoubleOrNull()
+	}
+
+	/**
+	 * Resolves a [TokenType.TIME] (or `HH:mm` text) token reference into an `(hour, minute)` pair.
+	 * Returns `null` if the token is missing, `[undefined]` on this device, or not a valid `HH:mm` clock time.
+	 *
+	 * @param stringTokenRef Token reference such as `{time_day_start}` or token ID.
+	 * @param listTokens All configured [UserToken]s.
+	 * @return Pair of `(hour 0..23, minute 0..59)`, or null if undefined/invalid.
+	 */
+	fun resolveTimeToken(stringTokenRef: String, listTokens: List<UserToken>): Pair<Int, Int>? {
+		val objToken = findTokenByReference(stringTokenRef, listTokens) ?: return null
+		if (objToken.boolIsUndefined) return null
+		if (objToken.enumType != TokenType.TIME && objToken.enumType != TokenType.TEXT) return null
+		return parseHourMinute(objToken.stringTextValue)
+	}
+
+	/**
+	 * Parses a 24-hour clock string (`HH:mm` or `H:mm`) into an `(hour, minute)` pair.
+	 *
+	 * @param stringRaw Raw clock string (e.g. `"08:30"`).
+	 * @return Pair of `(hour, minute)` if valid, or null otherwise.
+	 */
+	fun parseHourMinute(stringRaw: String): Pair<Int, Int>? {
+		val listParts = stringRaw.trim().split(":")
+		if (listParts.size != 2) return null
+		val intHour = listParts[0].toIntOrNull() ?: return null
+		val intMinute = listParts[1].toIntOrNull() ?: return null
+		if (intHour !in 0..23 || intMinute !in 0..59) return null
+		return intHour to intMinute
+	}
+
+	/**
 	 * Expands a list of raw entries (such as excluded app packages or folder URIs) by replacing any
-	 * `{token_key}` placeholder with the elements of the matching defined [UserToken].
+	 * `{token_key}` placeholder with the elements of the matching defined [UserToken] (recursively for nested token groups).
 	 *
 	 * @param listRawEntries Raw list containing literal values and/or `{token_key}` references.
 	 * @param listTokens All configured [UserToken]s.
@@ -418,31 +504,43 @@ object TokenKeyHelper {
 		if (listRawEntries.isEmpty()) return emptyList()
 		val mapByKey = listTokens.associateBy { normalizeTokenKey(it.stringKey) }
 		val setExpanded = linkedSetOf<String>()
+		expandListEntriesRecursive(listRawEntries, mapByKey, setExpanded, mutableSetOf())
+		return setExpanded.toList()
+	}
 
+	private fun expandListEntriesRecursive(
+		listRawEntries: List<String>,
+		mapByKey: Map<String, UserToken>,
+		setExpanded: MutableSet<String>,
+		setVisitedKeys: MutableSet<String>
+	) {
 		for (stringRaw in listRawEntries) {
 			val stringTrimmed = stringRaw.trim()
 			if (stringTrimmed.isEmpty()) continue
 			if (stringTrimmed.startsWith("{") && stringTrimmed.endsWith("}") && stringTrimmed.length > 2) {
 				val stringKey = normalizeTokenKey(stringTrimmed.substring(1, stringTrimmed.length - 1))
+				if (!setVisitedKeys.add(stringKey)) continue
 				val objTok = mapByKey[stringKey]
 				if (objTok != null && !objTok.boolIsUndefined) {
 					when (objTok.enumType) {
-						TokenType.LIST -> objTok.listValues
-							.map { it.trim() }
-							.filter { it.isNotEmpty() }
-							.forEach { setExpanded.add(it) }
-						TokenType.TEXT, TokenType.NUMBER, TokenType.FILE_PATH -> {
+						TokenType.LIST -> expandListEntriesRecursive(
+							objTok.listValues,
+							mapByKey,
+							setExpanded,
+							setVisitedKeys
+						)
+						TokenType.TEXT, TokenType.NUMBER, TokenType.TIME, TokenType.DATE, TokenType.DATETIME, TokenType.FILE_PATH -> {
 							if (objTok.stringTextValue.isNotBlank()) setExpanded.add(objTok.stringTextValue.trim())
 						}
 						TokenType.GEOFENCE -> setExpanded.add(objTok.stringId)
 						else -> Unit
 					}
 				}
+				setVisitedKeys.remove(stringKey)
 			} else {
 				setExpanded.add(stringTrimmed)
 			}
 		}
-		return setExpanded.toList()
 	}
 
 	/**
@@ -464,7 +562,7 @@ object TokenKeyHelper {
 
 	/**
 	 * Resolves a Geofence selection ID that may either be a direct Geofence ID, a `{geofence_list}` placeholder,
-	 * or the `stringId` of a [TokenType.LIST] token with [CoreListItemKind.GEOFENCE].
+	 * or the `stringId` of a [TokenType.LIST] token with [CoreListItemKind.GEOFENCE] (supporting nested Geofence groups).
 	 *
 	 * @param stringSelection Raw geofence ID or `{token_key}`.
 	 * @param listTokens All configured [UserToken]s.
@@ -474,35 +572,47 @@ object TokenKeyHelper {
 		stringSelection: String,
 		listTokens: List<UserToken>
 	): Set<String> {
+		val setResult = linkedSetOf<String>()
+		expandGeofenceSelectionRecursive(stringSelection, listTokens, setResult, mutableSetOf())
+		return setResult
+	}
+
+	private fun expandGeofenceSelectionRecursive(
+		stringSelection: String,
+		listTokens: List<UserToken>,
+		setResult: MutableSet<String>,
+		setVisitedIds: MutableSet<String>
+	) {
 		val stringTrimmed = stringSelection.trim()
-		if (stringTrimmed.isEmpty()) return emptySet()
+		if (stringTrimmed.isEmpty()) return
 
 		val objById = listTokens.find { it.stringId == stringTrimmed }
 		if (objById != null) {
-			return when {
-				objById.boolIsUndefined -> emptySet()
-				objById.enumType == TokenType.GEOFENCE -> setOf(objById.stringId)
-				objById.enumType == TokenType.LIST && objById.enumListItemKind == CoreListItemKind.GEOFENCE ->
-					objById.listValues.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-				else -> setOf(stringTrimmed)
+			if (!setVisitedIds.add(objById.stringId)) return
+			when {
+				objById.boolIsUndefined -> Unit
+				objById.enumType == TokenType.GEOFENCE -> setResult.add(objById.stringId)
+				objById.enumType == TokenType.LIST && objById.enumListItemKind == CoreListItemKind.GEOFENCE -> {
+					objById.listValues.forEach { stringItem ->
+						expandGeofenceSelectionRecursive(stringItem, listTokens, setResult, setVisitedIds)
+					}
+				}
+				else -> setResult.add(stringTrimmed)
 			}
+			setVisitedIds.remove(objById.stringId)
+			return
 		}
 
 		if (stringTrimmed.startsWith("{") && stringTrimmed.endsWith("}") && stringTrimmed.length > 2) {
 			val stringKey = normalizeTokenKey(stringTrimmed.substring(1, stringTrimmed.length - 1))
 			val objByKey = listTokens.find { normalizeTokenKey(it.stringKey) == stringKey }
 			if (objByKey != null && !objByKey.boolIsUndefined) {
-				return when {
-					objByKey.enumType == TokenType.GEOFENCE -> setOf(objByKey.stringId)
-					objByKey.enumType == TokenType.LIST && objByKey.enumListItemKind == CoreListItemKind.GEOFENCE ->
-						objByKey.listValues.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-					else -> emptySet()
-				}
+				expandGeofenceSelectionRecursive(objByKey.stringId, listTokens, setResult, setVisitedIds)
 			}
-			return emptySet()
+			return
 		}
 
-		return setOf(stringTrimmed)
+		setResult.add(stringTrimmed)
 	}
 
 	/**

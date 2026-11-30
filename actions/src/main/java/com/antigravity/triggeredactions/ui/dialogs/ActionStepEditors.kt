@@ -271,6 +271,18 @@ fun ActionStepEditorCard(
 							onCheckedChange = { onUpdate(objAction.copy(boolAddCopyMatchButton = it)) }
 						)
 					}
+					PlaceholderHintTextField(
+						stringValue = objAction.stringNotificationIdKey,
+						onValueChange = { onUpdate(objAction.copy(stringNotificationIdKey = it)) },
+						stringLabel = "Notification ID (Optional — Overwrite)",
+						stringExampleHint = "e.g. device_mode (blank = stack new each time)",
+						boolSingleLine = true
+					)
+					Text(
+						text = "Use the same Notification ID across one or more sets (supports {tokens}) to replace/overwrite existing notifications instead of stacking.",
+						style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant
+					)
 				}
 
 				is SetAction.SetDndAction -> {

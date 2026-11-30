@@ -307,12 +307,15 @@ fun MainScreen(
 						listWebhookProfiles = objUiState.listWebhookProfiles,
 						listShareXProfiles = objUiState.listShareXProfiles,
 						listSoundProfiles = objUiState.listSoundProfiles,
+						listUserTokens = objUiState.listUserTokens,
 						boolExpandDetailsByDefault = objUiState.objSettings.boolExpandSetDetailsByDefault,
 						onSaveSet = { objViewModel.saveActionSet(it) },
 						onDuplicateSet = { objViewModel.duplicateActionSet(it) },
 						onDeleteSet = { objViewModel.deleteActionSet(it) },
 						onToggleEnabled = { objSet, boolEnabled -> objViewModel.toggleActionSetEnabled(objSet, boolEnabled) },
-						onTestRunSet = { objViewModel.testRunActionSet(it) }
+						onTestRunSet = { objViewModel.testRunActionSet(it) },
+						onExportSetJson = { objViewModel.exportSingleActionSetJson(it) },
+						onImportSetsJson = { stringJson, cb -> objViewModel.importActionSets(stringJson, cb) }
 					)
 
 					2 -> CoreTokensTab(

@@ -6,9 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import com.antigravity.triggeredactions.data.ActionsRepository
 import com.antigravity.triggeredactions.model.ActionSet
 import com.antigravity.triggeredactions.model.SetTrigger
 import com.antigravity.triggeredactions.receiver.AlarmBroadcastReceiver
+import com.antigravity.triggeredcore.model.TokenKeyHelper
+import com.antigravity.triggeredcore.model.UserToken
 import java.util.Calendar
 
 /**
@@ -28,7 +31,8 @@ object ActionAlarmScheduler {
 	fun synchronizeTimeTriggers(
 		objContext: Context,
 		listActionSets: List<ActionSet>,
-		boolMasterEnabled: Boolean = true
+		boolMasterEnabled: Boolean = true,
+		listUserTokens: List<UserToken> = ActionsRepository.getInstance(objContext).flowUserTokens.value
 	) {
 		val objAlarmMgr = objContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
 
@@ -38,7 +42,7 @@ object ActionAlarmScheduler {
 				objAlarmMgr.cancel(objPi)
 
 				if (boolMasterEnabled && objSet.boolIsEnabled) {
-					val longNextTriggerMs = computeNextFireTimeMs(objTrigger, System.currentTimeMillis())
+					val longNextTriggerMs = computeNextFireTimeMs(objTrigger, System.currentTimeMillis(), listUserTokens)
 					if (longNextTriggerMs > 0L) {
 						scheduleExactSafe(objAlarmMgr, longNextTriggerMs, objPi)
 					}
@@ -53,14 +57,16 @@ object ActionAlarmScheduler {
 	 * @param objContext Android context.
 	 * @param stringSetId Parent ActionSet ID.
 	 * @param objTrigger Time trigger configuration.
+	 * @param listUserTokens Configured user tokens for resolving optional `TIME` token references.
 	 */
 	fun scheduleSingleNextOccurrence(
 		objContext: Context,
 		stringSetId: String,
-		objTrigger: SetTrigger.TimeScheduleTrigger
+		objTrigger: SetTrigger.TimeScheduleTrigger,
+		listUserTokens: List<UserToken> = ActionsRepository.getInstance(objContext).flowUserTokens.value
 	) {
 		val objAlarmMgr = objContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-		val longNextMs = computeNextFireTimeMs(objTrigger, System.currentTimeMillis() + 1000L)
+		val longNextMs = computeNextFireTimeMs(objTrigger, System.currentTimeMillis() + 1000L, listUserTokens)
 		if (longNextMs > 0L) {
 			val objPi = buildTimeTriggerPendingIntent(objContext, stringSetId, objTrigger.stringId)
 			scheduleExactSafe(objAlarmMgr, longNextMs, objPi)
@@ -72,23 +78,37 @@ object ActionAlarmScheduler {
 	 *
 	 * @param objTrigger Time schedule trigger configuration.
 	 * @param longNowMs Current epoch time in milliseconds.
-	 * @return Next trigger epoch timestamp in milliseconds, or `-1L` if disabled.
+	 * @param listUserTokens Configured user tokens for resolving optional `TIME` token references.
+	 * @return Next trigger epoch timestamp in milliseconds, or `-1L` if disabled or referencing an `[undefined]` time token.
 	 */
 	fun computeNextFireTimeMs(
 		objTrigger: SetTrigger.TimeScheduleTrigger,
-		longNowMs: Long
+		longNowMs: Long,
+		listUserTokens: List<UserToken> = emptyList()
 	): Long {
 		if (objTrigger.boolIsInterval) {
 			val intMins = objTrigger.intIntervalMinutes.coerceAtLeast(1)
 			return longNowMs + (intMins * 60_000L)
 		}
 
+		val intTargetHour: Int
+		val intTargetMinute: Int
+		if (objTrigger.stringTimeToken.isNotBlank()) {
+			val pairResolved = TokenKeyHelper.resolveTimeToken(objTrigger.stringTimeToken, listUserTokens)
+				?: return -1L
+			intTargetHour = pairResolved.first
+			intTargetMinute = pairResolved.second
+		} else {
+			intTargetHour = objTrigger.intHour.coerceIn(0, 23)
+			intTargetMinute = objTrigger.intMinute.coerceIn(0, 59)
+		}
+
 		val objBaseCal = Calendar.getInstance().apply { timeInMillis = longNowMs }
 		for (intDayOffset in 0..7) {
 			val objCandidate = (objBaseCal.clone() as Calendar).apply {
 				add(Calendar.DAY_OF_YEAR, intDayOffset)
-				set(Calendar.HOUR_OF_DAY, objTrigger.intHour.coerceIn(0, 23))
-				set(Calendar.MINUTE, objTrigger.intMinute.coerceIn(0, 59))
+				set(Calendar.HOUR_OF_DAY, intTargetHour)
+				set(Calendar.MINUTE, intTargetMinute)
 				set(Calendar.SECOND, 0)
 				set(Calendar.MILLISECOND, 0)
 			}

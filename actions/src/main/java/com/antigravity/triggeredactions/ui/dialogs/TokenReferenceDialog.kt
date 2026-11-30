@@ -90,7 +90,7 @@ fun TokenReferenceDialog(
 				stringCategory = "Custom Tokens (Your Variables)",
 				stringToken = objTok.getPlaceholder(),
 				stringDescription = "${objTok.stringDisplayName} (${objTok.enumType.stringLabel}$stringPerDeviceTag)",
-				stringExampleOutput = objTok.getDisplaySummary()
+				stringExampleOutput = objTok.getDisplaySummary(listCustomTokens)
 			)
 			if (objTok.enumType == TokenType.GEOFENCE) {
 				listOf(
@@ -126,15 +126,27 @@ fun TokenReferenceDialog(
 
 	val listBuiltInTokens = remember {
 		listOf(
-			// Set Metadata
+			// App & Set Metadata
 			TokenDocEntry(
-				"Set Metadata",
+				"App & Set Metadata",
+				"{app_name}",
+				"Display name of this application.",
+				"\"Triggered Device Actions\""
+			),
+			TokenDocEntry(
+				"App & Set Metadata",
+				"{app_version}",
+				"Installed version of this application prefixed with 'v'.",
+				"\"v1.7.0\""
+			),
+			TokenDocEntry(
+				"App & Set Metadata",
 				"{set_name}",
 				"Name of the Action Set that is currently executing.",
 				"\"Low Battery Alert\", \"Morning Home: Loud & DnD Off\""
 			),
 			TokenDocEntry(
-				"Set Metadata",
+				"App & Set Metadata",
 				"{set_description}",
 				"Description configured on the executing Action Set.",
 				"\"Sends a Discord warning when battery drops to 20%.\""

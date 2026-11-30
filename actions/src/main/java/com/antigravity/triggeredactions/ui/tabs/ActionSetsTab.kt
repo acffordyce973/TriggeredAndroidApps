@@ -1,6 +1,12 @@
 package com.antigravity.triggeredactions.ui.tabs
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,13 +18,16 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
@@ -28,8 +37,11 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -38,6 +50,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SuggestionChip
@@ -45,6 +58,7 @@ import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,8 +67,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import com.antigravity.triggeredactions.data.ActionsRepository
 import com.antigravity.triggeredactions.engine.ContextTemplateEngine
 import com.antigravity.triggeredactions.model.ActionSet
 import com.antigravity.triggeredactions.model.GeofenceArea
@@ -65,6 +82,7 @@ import com.antigravity.triggeredactions.model.ShareXProfile
 import com.antigravity.triggeredactions.model.SoundProfile
 import com.antigravity.triggeredactions.model.WebhookProfile
 import com.antigravity.triggeredactions.ui.dialogs.ActionSetEditorDialog
+import com.antigravity.triggeredcore.model.UserToken
 
 /**
  * Sets tab mirroring Triggered Live Wallpaper's `FolderSetsTab` with search, category filter chips,
@@ -77,16 +95,22 @@ fun ActionSetsTab(
 	listWebhookProfiles: List<WebhookProfile>,
 	listShareXProfiles: List<ShareXProfile>,
 	listSoundProfiles: List<SoundProfile> = emptyList(),
+	listUserTokens: List<UserToken> = emptyList(),
 	boolExpandDetailsByDefault: Boolean = false,
 	onSaveSet: (ActionSet) -> Unit,
 	onDuplicateSet: (ActionSet) -> Unit,
 	onDeleteSet: (String) -> Unit,
 	onToggleEnabled: (ActionSet, Boolean) -> Unit,
-	onTestRunSet: (ActionSet) -> Unit
+	onTestRunSet: (ActionSet) -> Unit,
+	onExportSetJson: (ActionSet) -> String = { ActionsRepository.exportActionSetToJson(it) },
+	onImportSetsJson: (String, (Int) -> Unit) -> Unit = { _, cb -> cb(-1) }
 ) {
 	val objContext = LocalContext.current
 	var boolShowEditor by remember { mutableStateOf(false) }
 	var objEditingSet by remember { mutableStateOf<ActionSet?>(null) }
+	var objConfirmDeleteSet by remember { mutableStateOf<ActionSet?>(null) }
+	var pairExportSetJson by remember { mutableStateOf<Pair<String, String>?>(null) }
+	var boolShowImportDialog by remember { mutableStateOf(false) }
 	var stringSearchQuery by remember { mutableStateOf("") }
 	var stringSelectedFilter by remember { mutableStateOf("All") }
 
@@ -184,13 +208,20 @@ fun ActionSetsTab(
 					color = MaterialTheme.colorScheme.onSurfaceVariant
 				)
 				Spacer(modifier = Modifier.height(20.dp))
-				Button(onClick = {
-					objEditingSet = null
-					boolShowEditor = true
-				}) {
-					Icon(Icons.Default.Add, contentDescription = null)
-					Spacer(modifier = Modifier.width(6.dp))
-					Text("Create Action Set")
+				Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+					Button(onClick = {
+						objEditingSet = null
+						boolShowEditor = true
+					}) {
+						Icon(Icons.Default.Add, contentDescription = null)
+						Spacer(modifier = Modifier.width(6.dp))
+						Text("Create Set")
+					}
+					OutlinedButton(onClick = { boolShowImportDialog = true }) {
+						Icon(Icons.Default.FileDownload, contentDescription = null)
+						Spacer(modifier = Modifier.width(6.dp))
+						Text("Import JSON")
+					}
 				}
 			}
 		} else {
@@ -232,12 +263,23 @@ fun ActionSetsTab(
 				}
 
 				item {
-					Text(
-						text = "${listDisplaySets.size} set(s) (A–Z)",
-						style = MaterialTheme.typography.labelMedium,
-						color = MaterialTheme.colorScheme.onSurfaceVariant,
-						fontWeight = FontWeight.SemiBold
-					)
+					Row(
+						modifier = Modifier.fillMaxWidth(),
+						horizontalArrangement = Arrangement.SpaceBetween,
+						verticalAlignment = Alignment.CenterVertically
+					) {
+						Text(
+							text = "${listDisplaySets.size} set(s) (A–Z)",
+							style = MaterialTheme.typography.labelMedium,
+							color = MaterialTheme.colorScheme.onSurfaceVariant,
+							fontWeight = FontWeight.SemiBold
+						)
+						OutlinedButton(onClick = { boolShowImportDialog = true }) {
+							Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+							Spacer(modifier = Modifier.width(6.dp))
+							Text("Import Set", style = MaterialTheme.typography.labelMedium)
+						}
+					}
 				}
 
 				items(listDisplaySets, key = { it.stringId }) { objSet ->
@@ -245,17 +287,21 @@ fun ActionSetsTab(
 						objSet = objSet,
 						listGeofences = listGeofences,
 						listSoundProfiles = listSoundProfiles,
+						listUserTokens = listUserTokens,
 						boolExpandDetailsByDefault = boolExpandDetailsByDefault,
 						onTestRun = {
 							onTestRunSet(objSet)
 							Toast.makeText(objContext, "Running \"${objSet.stringName}\"...", Toast.LENGTH_SHORT).show()
+						},
+						onExport = {
+							pairExportSetJson = objSet.stringName to onExportSetJson(objSet)
 						},
 						onEdit = {
 							objEditingSet = objSet
 							boolShowEditor = true
 						},
 						onDuplicate = { onDuplicateSet(objSet) },
-						onDelete = { onDeleteSet(objSet.stringId) },
+						onDelete = { objConfirmDeleteSet = objSet },
 						onToggleEnabled = { onToggleEnabled(objSet, it) }
 					)
 				}
@@ -279,6 +325,58 @@ fun ActionSetsTab(
 			}
 		)
 	}
+
+	objConfirmDeleteSet?.let { objTarget ->
+		AlertDialog(
+			onDismissRequest = { objConfirmDeleteSet = null },
+			title = { Text("Delete \"${objTarget.stringName}\"?") },
+			text = {
+				Text("Are you sure you want to delete this Action Set? This action cannot be undone.")
+			},
+			confirmButton = {
+				TextButton(
+					onClick = {
+						onDeleteSet(objTarget.stringId)
+						objConfirmDeleteSet = null
+					}
+				) {
+					Text("Delete", color = MaterialTheme.colorScheme.error)
+				}
+			},
+			dismissButton = {
+				TextButton(onClick = { objConfirmDeleteSet = null }) {
+					Text("Cancel")
+				}
+			}
+		)
+	}
+
+	pairExportSetJson?.let { (stringSetName, stringJson) ->
+		ExportActionSetDialog(
+			stringSetName = stringSetName,
+			stringJson = stringJson,
+			onDismiss = { pairExportSetJson = null }
+		)
+	}
+
+	if (boolShowImportDialog) {
+		ImportActionSetsDialog(
+			onDismiss = { boolShowImportDialog = false },
+			onImportJson = { stringRaw ->
+				onImportSetsJson(stringRaw) { intCount ->
+					val stringMsg = when {
+						intCount < 0 -> "Invalid Action Set JSON. Check syntax and try again."
+						intCount == 0 -> "No Action Sets found in JSON."
+						else -> "Imported $intCount Action Set(s)."
+					}
+					Toast.makeText(objContext, stringMsg, Toast.LENGTH_LONG).show()
+					if (intCount > 0) {
+						boolShowImportDialog = false
+					}
+				}
+			}
+		)
+	}
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -287,8 +385,10 @@ private fun ActionSetCard(
 	objSet: ActionSet,
 	listGeofences: List<GeofenceArea>,
 	listSoundProfiles: List<SoundProfile> = emptyList(),
+	listUserTokens: List<UserToken> = emptyList(),
 	boolExpandDetailsByDefault: Boolean,
 	onTestRun: () -> Unit,
+	onExport: () -> Unit,
 	onEdit: () -> Unit,
 	onDuplicate: () -> Unit,
 	onDelete: () -> Unit,
@@ -371,6 +471,9 @@ private fun ActionSetCard(
 				IconButton(onClick = onTestRun) {
 					Icon(Icons.Default.PlayArrow, contentDescription = "Test Run", tint = MaterialTheme.colorScheme.tertiary)
 				}
+				IconButton(onClick = onExport) {
+					Icon(Icons.Default.Share, contentDescription = "Export Set JSON", tint = MaterialTheme.colorScheme.primary)
+				}
 				IconButton(onClick = onDuplicate) {
 					Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate", tint = MaterialTheme.colorScheme.secondary)
 				}
@@ -395,7 +498,7 @@ private fun ActionSetCard(
 							objSet.listTriggers.forEach { trig ->
 								SuggestionChip(
 									onClick = {},
-									label = { Text(ContextTemplateEngine.getTriggerSummary(trig, listGeofences)) },
+									label = { Text(ContextTemplateEngine.getTriggerSummary(trig, listGeofences, listUserTokens)) },
 									colors = SuggestionChipDefaults.suggestionChipColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
 								)
 							}
@@ -414,7 +517,7 @@ private fun ActionSetCard(
 							objSet.listConditions.forEach { cond ->
 								SuggestionChip(
 									onClick = {},
-									label = { Text(ContextTemplateEngine.getConditionSummary(cond, listGeofences)) }
+									label = { Text(ContextTemplateEngine.getConditionSummary(cond, listGeofences, listUserTokens)) }
 								)
 							}
 						}
@@ -434,4 +537,178 @@ private fun ActionSetCard(
 			}
 		}
 	}
+}
+
+
+// ---- Export & Import Action Set JSON Dialogs ----
+
+/**
+ * Displays a single [ActionSet]'s portable JSON export with one-tap Copy and Share Text actions.
+ */
+@Composable
+private fun ExportActionSetDialog(
+	stringSetName: String,
+	stringJson: String,
+	onDismiss: () -> Unit
+) {
+	val objContext = LocalContext.current
+	AlertDialog(
+		onDismissRequest = onDismiss,
+		properties = DialogProperties(usePlatformDefaultWidth = false),
+		modifier = Modifier.fillMaxWidth(0.95f).padding(vertical = 16.dp),
+		title = { Text("Export \"$stringSetName\"", fontWeight = FontWeight.Bold) },
+		text = {
+			Column(
+				modifier = Modifier.fillMaxWidth(),
+				verticalArrangement = Arrangement.spacedBy(10.dp)
+			) {
+				Text(
+					text = "Copy or share this JSON to back up this set, share it with others, or paste it into an AI assistant to customize or generate similar sets.",
+					style = MaterialTheme.typography.bodySmall,
+					color = MaterialTheme.colorScheme.onSurfaceVariant
+				)
+				Surface(
+					shape = RoundedCornerShape(10.dp),
+					color = MaterialTheme.colorScheme.surfaceVariant,
+					modifier = Modifier
+						.fillMaxWidth()
+						.heightIn(max = 320.dp)
+				) {
+					Text(
+						text = stringJson,
+						style = MaterialTheme.typography.bodySmall,
+						fontFamily = FontFamily.Monospace,
+						modifier = Modifier
+							.verticalScroll(rememberScrollState())
+							.padding(12.dp)
+					)
+				}
+			}
+		},
+		confirmButton = {
+			Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				OutlinedButton(
+					onClick = {
+						val objClip = objContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+						objClip?.setPrimaryClip(ClipData.newPlainText("Action Set JSON", stringJson))
+						Toast.makeText(objContext, "Copied set JSON to clipboard", Toast.LENGTH_SHORT).show()
+					}
+				) {
+					Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+					Spacer(modifier = Modifier.width(6.dp))
+					Text("Copy")
+				}
+				Button(
+					onClick = {
+						val intentShare = Intent(Intent.ACTION_SEND).apply {
+							type = "text/plain"
+							putExtra(Intent.EXTRA_SUBJECT, "Triggered Device Actions Set: $stringSetName")
+							putExtra(Intent.EXTRA_TEXT, stringJson)
+						}
+						objContext.startActivity(Intent.createChooser(intentShare, "Share Action Set JSON"))
+					}
+				) {
+					Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+					Spacer(modifier = Modifier.width(6.dp))
+					Text("Share")
+				}
+			}
+		},
+		dismissButton = {
+			TextButton(onClick = onDismiss) { Text("Close") }
+		}
+	)
+}
+
+/**
+ * Dialog allowing the user to import one or more [ActionSet] definitions by pasting JSON text
+ * (including AI-generated JSON) or selecting a `.json` file.
+ */
+@Composable
+private fun ImportActionSetsDialog(
+	onDismiss: () -> Unit,
+	onImportJson: (String) -> Unit
+) {
+	val objContext = LocalContext.current
+	var stringJsonInput by remember { mutableStateOf("") }
+
+	val objFilePickerLauncher = rememberLauncherForActivityResult(
+		ActivityResultContracts.OpenDocument()
+	) { uriPicked ->
+		if (uriPicked != null) {
+			runCatching {
+				val stringRead = objContext.contentResolver.openInputStream(uriPicked)
+					?.bufferedReader()?.use { it.readText() }.orEmpty()
+				if (stringRead.isNotBlank()) {
+					stringJsonInput = stringRead
+				}
+			}.onFailure { objEx ->
+				Toast.makeText(objContext, "Failed to read file: ${objEx.message}", Toast.LENGTH_LONG).show()
+			}
+		}
+	}
+
+	AlertDialog(
+		onDismissRequest = onDismiss,
+		properties = DialogProperties(usePlatformDefaultWidth = false),
+		modifier = Modifier.fillMaxWidth(0.95f).padding(vertical = 16.dp),
+		title = { Text("Import Action Set(s)", fontWeight = FontWeight.Bold) },
+		text = {
+			Column(
+				modifier = Modifier.fillMaxWidth(),
+				verticalArrangement = Arrangement.spacedBy(10.dp)
+			) {
+				Text(
+					text = "Paste an exported Action Set JSON envelope, a single ActionSet object, or a JSON array of sets — or pick a .json file.",
+					style = MaterialTheme.typography.bodySmall,
+					color = MaterialTheme.colorScheme.onSurfaceVariant
+				)
+				Row(
+					modifier = Modifier.fillMaxWidth(),
+					horizontalArrangement = Arrangement.spacedBy(8.dp)
+				) {
+					OutlinedButton(
+						onClick = {
+							val objClip = objContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+							val stringClip = objClip?.primaryClip?.getItemAt(0)?.coerceToText(objContext)?.toString().orEmpty()
+							if (stringClip.isNotBlank()) {
+								stringJsonInput = stringClip
+							} else {
+								Toast.makeText(objContext, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+							}
+						},
+						modifier = Modifier.weight(1f)
+					) {
+						Text("Paste Clipboard")
+					}
+					OutlinedButton(
+						onClick = { objFilePickerLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+						modifier = Modifier.weight(1f)
+					) {
+						Text("Load .json File")
+					}
+				}
+				OutlinedTextField(
+					value = stringJsonInput,
+					onValueChange = { stringJsonInput = it },
+					label = { Text("Action Set JSON") },
+					placeholder = { Text("{\"listActionSets\": [ ... ]}") },
+					minLines = 6,
+					maxLines = 12,
+					modifier = Modifier.fillMaxWidth()
+				)
+			}
+		},
+		confirmButton = {
+			Button(
+				enabled = stringJsonInput.isNotBlank(),
+				onClick = { onImportJson(stringJsonInput) }
+			) {
+				Text("Import")
+			}
+		},
+		dismissButton = {
+			TextButton(onClick = onDismiss) { Text("Cancel") }
+		}
+	)
 }

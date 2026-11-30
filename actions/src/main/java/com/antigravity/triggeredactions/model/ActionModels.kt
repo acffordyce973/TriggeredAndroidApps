@@ -289,6 +289,7 @@ sealed interface SetTrigger {
 		val boolIsInterval: Boolean = false,
 		val intHour: Int = 8,
 		val intMinute: Int = 0,
+		val stringTimeToken: String = "",
 		val listDaysOfWeek: List<Int> = emptyList(),
 		val intIntervalMinutes: Int = 60
 	) : SetTrigger
@@ -385,7 +386,8 @@ sealed interface SetTrigger {
 	data class BatteryStatusTrigger(
 		override val stringId: String = UUID.randomUUID().toString(),
 		val thresholdOperator: BatteryThresholdOperator = BatteryThresholdOperator.DROPS_AT_OR_BELOW,
-		val intBatteryPercent: Int = 20
+		val intBatteryPercent: Int = 20,
+		val stringBatteryPercentToken: String = ""
 	) : SetTrigger
 
 	@Serializable
@@ -458,8 +460,10 @@ sealed interface SetCondition {
 		val boolUseTimeWindow: Boolean = true,
 		val intStartHour: Int = 8,
 		val intStartMinute: Int = 0,
+		val stringStartTimeToken: String = "",
 		val intEndHour: Int = 22,
 		val intEndMinute: Int = 0,
+		val stringEndTimeToken: String = "",
 		val listDaysOfWeek: List<Int> = emptyList(),
 		val listMonths: List<Int> = emptyList(),
 		override val boolInvert: Boolean = false
@@ -469,13 +473,24 @@ sealed interface SetCondition {
 		 *
 		 * @param intCurrentHour Current hour in 24-hour format (0..23).
 		 * @param intCurrentMinute Current minute (0..59).
+		 * @param intResolvedStartHour Optional overridden start hour (e.g. from a TIME token).
+		 * @param intResolvedStartMinute Optional overridden start minute.
+		 * @param intResolvedEndHour Optional overridden end hour (e.g. from a TIME token).
+		 * @param intResolvedEndMinute Optional overridden end minute.
 		 * @return True if within the configured window (supporting midnight wrap-around).
 		 */
-		fun isWithinTimeWindow(intCurrentHour: Int, intCurrentMinute: Int): Boolean {
+		fun isWithinTimeWindow(
+			intCurrentHour: Int,
+			intCurrentMinute: Int,
+			intResolvedStartHour: Int = intStartHour,
+			intResolvedStartMinute: Int = intStartMinute,
+			intResolvedEndHour: Int = intEndHour,
+			intResolvedEndMinute: Int = intEndMinute
+		): Boolean {
 			if (!boolUseTimeWindow) return true
 			val intCurrentTotal = intCurrentHour * 60 + intCurrentMinute
-			val intStartTotal = intStartHour * 60 + intStartMinute
-			val intEndTotal = intEndHour * 60 + intEndMinute
+			val intStartTotal = intResolvedStartHour * 60 + intResolvedStartMinute
+			val intEndTotal = intResolvedEndHour * 60 + intResolvedEndMinute
 			return if (intStartTotal <= intEndTotal) {
 				intCurrentTotal in intStartTotal..intEndTotal
 			} else {
@@ -561,6 +576,7 @@ sealed interface SetCondition {
 		override val stringId: String = UUID.randomUUID().toString(),
 		val thresholdOperator: BatteryThresholdOperator = BatteryThresholdOperator.LESS_THAN_OR_EQUAL,
 		val intBatteryPercent: Int = 50,
+		val stringBatteryPercentToken: String = "",
 		override val boolInvert: Boolean = false
 	) : SetCondition
 
@@ -615,7 +631,8 @@ sealed interface SetAction {
 		val stringMessageTemplate: String = "Rule {set_name} executed.",
 		val boolHighPriority: Boolean = true,
 		val boolAddCopyMatchButton: Boolean = false,
-		val stringTapOpenUrlOrPackage: String = ""
+		val stringTapOpenUrlOrPackage: String = "",
+		val stringNotificationIdKey: String = ""
 	) : SetAction
 
 	@Serializable
@@ -769,6 +786,22 @@ data class ActionsConfigData(
 )
 
 /**
+ * Lightweight portable JSON envelope for sharing or AI-authoring one or more [ActionSet] definitions.
+ *
+ * @property stringSchemaVersion Schema format version (`"1.0"`).
+ * @property stringApp Target application identifier (`"TriggeredDeviceActions"`).
+ * @property listActionSets One or more [ActionSet] rules to export or import.
+ * @property listReferencedTokens Optional custom [UserToken] definitions referenced by these sets.
+ */
+@Serializable
+data class ActionSetShareEnvelope(
+	val stringSchemaVersion: String = "1.0",
+	val stringApp: String = "TriggeredDeviceActions",
+	val listActionSets: List<ActionSet> = emptyList(),
+	val listReferencedTokens: List<UserToken> = emptyList()
+)
+
+/**
  * Contextual payload captured by the firing trigger and threaded through actions for placeholder substitution.
  */
 @Serializable
@@ -796,6 +829,8 @@ data class TriggerEventContext(
 	val stringForegroundPackage: String = "",
 	val stringDeviceDnd: String = "",
 	val stringLastUploadUrl: String = "",
+	val stringAppName: String = "Triggered Device Actions",
+	val stringAppVersion: String = "",
 	val mapCustomTokens: Map<String, String> = emptyMap(),
 	val longTimestampMs: Long = System.currentTimeMillis()
 )
