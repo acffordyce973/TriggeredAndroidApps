@@ -29,12 +29,14 @@ import androidx.core.content.ContextCompat
 import com.antigravity.triggeredactions.data.ActionsRepository
 import com.antigravity.triggeredactions.model.AudioStreamTarget
 import com.antigravity.triggeredactions.model.DndTargetMode
+import com.antigravity.triggeredactions.model.RingerModeFilter
 import com.antigravity.triggeredactions.model.SetAction
 import com.antigravity.triggeredactions.model.SmsRecipientMode
 import com.antigravity.triggeredactions.model.SoundProfile
 import com.antigravity.triggeredactions.model.SoundSourceMode
 import com.antigravity.triggeredactions.model.SystemActivityPreset
 import com.antigravity.triggeredactions.model.TriggerEventContext
+import com.antigravity.triggeredactions.model.VolumeChannel
 import com.antigravity.triggeredactions.network.ShareXClient
 import com.antigravity.triggeredactions.network.WebhookClient
 import com.antigravity.triggeredactions.notification.ActionNotificationHelper
@@ -108,6 +110,7 @@ object ActionExecutor {
 				is SetAction.SendNotificationAction -> executeSendNotification(objContext, objAction, objEnrichedContext, stringSetName, stringSetDescription)
 				is SetAction.SetDndAction -> executeSetDnd(objContext, objAction, objEnrichedContext)
 				is SetAction.SetBrightnessAction -> executeSetBrightness(objContext, objAction, objEnrichedContext)
+				is SetAction.SetVolumeAction -> executeSetVolume(objContext, objAction, objEnrichedContext)
 				is SetAction.EndCallAction -> executeEndCall(objContext, objAction, objEnrichedContext)
 				is SetAction.SendSmsAction -> executeSendSms(objContext, objAction, objEnrichedContext, stringSetId, stringSetName, stringSetDescription)
 				is SetAction.SendWebhookAction -> executeSendWebhook(objContext, objAction, objEnrichedContext, stringSetName, stringSetDescription)
@@ -204,10 +207,15 @@ object ActionExecutor {
 		}
 
 		var intSavedVolume = -1
-		if (objAudioMgr != null && objAction.intVolumeOverridePercent in 0..100) {
+		val intEffectiveVolOverride = if (objAction.stringVolumeOverrideToken.isNotBlank()) {
+			TokenKeyHelper.resolveNumberToken(objAction.stringVolumeOverrideToken, objRepo.flowUserTokens.value)?.toInt() ?: -1
+		} else {
+			objAction.intVolumeOverridePercent
+		}
+		if (objAudioMgr != null && intEffectiveVolOverride in 0..100) {
 			intSavedVolume = objAudioMgr.getStreamVolume(intStreamType)
 			val intMaxVol = objAudioMgr.getStreamMaxVolume(intStreamType)
-			val intTargetVol = ((intMaxVol * objAction.intVolumeOverridePercent) / 100).coerceIn(0, intMaxVol)
+			val intTargetVol = ((intMaxVol * intEffectiveVolOverride) / 100).coerceIn(0, intMaxVol)
 			runCatching { objAudioMgr.setStreamVolume(intStreamType, intTargetVol, 0) }
 		}
 
@@ -407,7 +415,18 @@ object ActionExecutor {
 				objUpdatedContext = objEventContext
 			)
 		} else {
-			val intClampedPct = objAction.intBrightnessPercent.coerceIn(0, 100)
+			val intClampedPct = if (objAction.stringBrightnessPercentToken.isNotBlank()) {
+				val listTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
+				val doubleResolved = TokenKeyHelper.resolveNumberToken(objAction.stringBrightnessPercentToken, listTokens)
+					?: return ActionStepOutcome(
+						boolSuccess = false,
+						stringStepSummary = "Set Brightness skipped: token ${objAction.stringBrightnessPercentToken} is ${TokenKeyHelper.UNDEFINED_PLACEHOLDER}",
+						objUpdatedContext = objEventContext
+					)
+				doubleResolved.toInt().coerceIn(0, 100)
+			} else {
+				objAction.intBrightnessPercent.coerceIn(0, 100)
+			}
 			val intRawBrightness = ((intClampedPct * 255) / 100).coerceIn(1, 255)
 			Settings.System.putInt(
 				objContext.contentResolver,
@@ -425,6 +444,71 @@ object ActionExecutor {
 				objUpdatedContext = objEventContext
 			)
 		}
+	}
+
+	private fun executeSetVolume(
+		objContext: Context,
+		objAction: SetAction.SetVolumeAction,
+		objEventContext: TriggerEventContext
+	): ActionStepOutcome {
+		val objAudioMgr = objContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+			?: return ActionStepOutcome(false, "AudioManager unavailable", objEventContext)
+
+		val listParts = mutableListOf<String>()
+
+		if (objAction.ringerModeTarget != RingerModeFilter.ANY) {
+			val intMode = when (objAction.ringerModeTarget) {
+				RingerModeFilter.LOUD_NORMAL -> AudioManager.RINGER_MODE_NORMAL
+				RingerModeFilter.VIBRATE -> AudioManager.RINGER_MODE_VIBRATE
+				RingerModeFilter.SILENT -> AudioManager.RINGER_MODE_SILENT
+				RingerModeFilter.ANY -> AudioManager.RINGER_MODE_NORMAL
+			}
+			runCatching {
+				objAudioMgr.ringerMode = intMode
+				listParts.add("Ringer -> ${objAction.ringerModeTarget.stringLabel}")
+			}.onFailure { objEx ->
+				return ActionStepOutcome(
+					boolSuccess = false,
+					stringStepSummary = "Set Ringer Mode failed (Do Not Disturb access may be required): ${objEx.message}",
+					objUpdatedContext = objEventContext
+				)
+			}
+		}
+
+		if (objAction.boolChangeChannelVolume) {
+			val intTargetPct = if (objAction.stringVolumePercentToken.isNotBlank()) {
+				val listTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
+				val doubleResolved = TokenKeyHelper.resolveNumberToken(objAction.stringVolumePercentToken, listTokens)
+					?: return ActionStepOutcome(
+						boolSuccess = false,
+						stringStepSummary = "Set Volume skipped: token ${objAction.stringVolumePercentToken} is ${TokenKeyHelper.UNDEFINED_PLACEHOLDER}",
+						objUpdatedContext = objEventContext
+					)
+				doubleResolved.toInt().coerceIn(0, 100)
+			} else {
+				objAction.intVolumePercent.coerceIn(0, 100)
+			}
+			val intStream = DeviceStateCollector.getAndroidStreamType(objAction.channel)
+			val intMax = objAudioMgr.getStreamMaxVolume(intStream)
+			val intTargetIdx = ((intMax * intTargetPct) / 100).coerceIn(0, intMax)
+			runCatching {
+				objAudioMgr.setStreamVolume(intStream, intTargetIdx, 0)
+				listParts.add("${objAction.channel.stringLabel} -> $intTargetPct%")
+			}.onFailure { objEx ->
+				return ActionStepOutcome(
+					boolSuccess = false,
+					stringStepSummary = "Set Volume (${objAction.channel.stringLabel}) failed: ${objEx.message}",
+					objUpdatedContext = objEventContext
+				)
+			}
+		}
+
+		DeviceStateCollector.refreshDeviceState(objContext)
+		return ActionStepOutcome(
+			boolSuccess = true,
+			stringStepSummary = "Set Volume: ${listParts.joinToString(", ").ifBlank { "No change" }}",
+			objUpdatedContext = objEventContext
+		)
 	}
 
 	@Suppress("DEPRECATION")
@@ -552,7 +636,13 @@ object ActionExecutor {
 		objRepo.ensureLoaded()
 		val objProfile = objRepo.flowWebhookProfiles.value.find { it.stringId == objAction.stringProfileId }
 
-		val stringTargetUrl = objProfile?.stringUrl?.takeIf { it.isNotBlank() } ?: objAction.stringCustomUrl
+		val stringRawUrl = objProfile?.stringUrl?.takeIf { it.isNotBlank() } ?: objAction.stringCustomUrl
+		val stringTargetUrl = ContextTemplateEngine.renderTemplate(
+			stringRawUrl,
+			objEventContext,
+			stringSetName,
+			stringSetDescription
+		).trim()
 		val boolIsDiscord = objProfile?.boolIsDiscord ?: objAction.boolIsDiscordFormat
 		val mapCombinedHeaders = (objProfile?.mapHeaders.orEmpty() + objAction.mapCustomHeaders).mapValues { (_, v) ->
 			ContextTemplateEngine.renderTemplate(v, objEventContext, stringSetName, stringSetDescription)
@@ -571,7 +661,13 @@ object ActionExecutor {
 				stringSetName,
 				stringSetDescription
 			)
-			val stringUser = objAction.stringDiscordUsername.ifBlank { objProfile?.stringDiscordUsername.orEmpty() }
+			val stringRawUser = objAction.stringDiscordUsername.ifBlank { objProfile?.stringDiscordUsername.orEmpty() }
+			val stringUser = ContextTemplateEngine.renderTemplate(
+				stringRawUser,
+				objEventContext,
+				stringSetName,
+				stringSetDescription
+			)
 			WebhookClient.sendDiscordWebhook(
 				stringWebhookUrl = stringTargetUrl,
 				stringMessageContent = stringMsg,
@@ -689,7 +785,10 @@ object ActionExecutor {
 		objAction: SetAction.StartAppAction,
 		objEventContext: TriggerEventContext
 	): ActionStepOutcome {
-		val stringPkg = objAction.stringPackageName.trim()
+		val stringPkg = ContextTemplateEngine.renderTemplate(
+			objAction.stringPackageName,
+			objEventContext
+		).trim()
 		if (stringPkg.isEmpty()) {
 			return ActionStepOutcome(false, "Start App failed: Package name empty", objEventContext)
 		}
@@ -823,7 +922,18 @@ object ActionExecutor {
 		if (objAction.boolWaitUntilCallEndsFirst) {
 			waitForPhoneCallIdle(objContext, objAction.intMaxCallWaitSeconds)
 		}
-		val intSecs = objAction.intDelaySeconds.coerceAtLeast(0)
+		val intSecs = if (objAction.stringDelaySecondsToken.isNotBlank()) {
+			val listTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
+			val doubleResolved = TokenKeyHelper.resolveNumberToken(objAction.stringDelaySecondsToken, listTokens)
+				?: return ActionStepOutcome(
+					boolSuccess = false,
+					stringStepSummary = "Wait skipped: token ${objAction.stringDelaySecondsToken} is ${TokenKeyHelper.UNDEFINED_PLACEHOLDER}",
+					objUpdatedContext = objEventContext
+				)
+			doubleResolved.toInt().coerceAtLeast(0)
+		} else {
+			objAction.intDelaySeconds.coerceAtLeast(0)
+		}
 		if (intSecs > 0) {
 			delay(intSecs * 1000L)
 		}

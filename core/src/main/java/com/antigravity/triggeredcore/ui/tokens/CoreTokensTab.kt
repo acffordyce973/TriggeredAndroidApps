@@ -14,8 +14,10 @@ import java.util.Calendar
 import java.util.Locale
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -34,6 +36,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CalendarToday
@@ -57,6 +60,9 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -71,6 +77,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TriStateCheckbox
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
@@ -109,6 +117,20 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.roundToInt
 
+// ---- Token Sort Options ----
+
+/**
+ * Ordering options for the shared Tokens & Variables tab.
+ */
+enum class TokenSortOption(val stringLabel: String) {
+	NAME_ASC("Name (A–Z)"),
+	NAME_DESC("Name (Z–A)"),
+	KEY_ASC("Key (A–Z)"),
+	TYPE_THEN_NAME("Type"),
+	NEEDS_SETUP_FIRST("Needs Setup First")
+}
+
+
 // ---- Tokens Tab ----
 
 /**
@@ -135,6 +157,8 @@ fun CoreTokensTab(
 ) {
 	var enumSelectedFilter by remember { mutableStateOf<TokenType?>(null) }
 	var boolFilterNeedsAttention by remember { mutableStateOf(false) }
+	var enumSortOption by remember { mutableStateOf(TokenSortOption.NAME_ASC) }
+	var boolShowSortMenu by remember { mutableStateOf(false) }
 	var objEditingToken by remember { mutableStateOf<UserToken?>(null) }
 	var boolShowCreateDialog by remember { mutableStateOf(false) }
 	var objConfirmDelete by remember { mutableStateOf<UserToken?>(null) }
@@ -143,11 +167,23 @@ fun CoreTokensTab(
 		listTokens.filter { it.boolIsUndefined || !isTokenValidOnDevice(it) }
 	}
 
-	val listFilteredTokens = remember(listTokens, enumSelectedFilter, boolFilterNeedsAttention) {
-		listTokens.filter { objToken ->
+	val listFilteredTokens = remember(listTokens, enumSelectedFilter, boolFilterNeedsAttention, enumSortOption) {
+		val listFiltered = listTokens.filter { objToken ->
 			val boolTypeOk = enumSelectedFilter == null || objToken.enumType == enumSelectedFilter
 			val boolAttentionOk = !boolFilterNeedsAttention || objToken.boolIsUndefined || !isTokenValidOnDevice(objToken)
 			boolTypeOk && boolAttentionOk
+		}
+		when (enumSortOption) {
+			TokenSortOption.NAME_ASC -> listFiltered.sortedBy { it.stringDisplayName.lowercase(Locale.US) }
+			TokenSortOption.NAME_DESC -> listFiltered.sortedByDescending { it.stringDisplayName.lowercase(Locale.US) }
+			TokenSortOption.KEY_ASC -> listFiltered.sortedBy { it.stringKey.lowercase(Locale.US) }
+			TokenSortOption.TYPE_THEN_NAME -> listFiltered.sortedWith(
+				compareBy<UserToken> { it.enumType.stringLabel }.thenBy { it.stringDisplayName.lowercase(Locale.US) }
+			)
+			TokenSortOption.NEEDS_SETUP_FIRST -> listFiltered.sortedWith(
+				compareByDescending<UserToken> { it.boolIsUndefined || !isTokenValidOnDevice(it) }
+					.thenBy { it.stringDisplayName.lowercase(Locale.US) }
+			)
 		}
 	}
 
@@ -167,13 +203,51 @@ fun CoreTokensTab(
 		) {
 			item(key = "tokens_header") {
 				Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+					Row(
+						modifier = Modifier.fillMaxWidth(),
+						horizontalArrangement = Arrangement.SpaceBetween,
+						verticalAlignment = Alignment.CenterVertically
+					) {
+						Text(
+							text = "Tokens & Variables",
+							style = MaterialTheme.typography.titleLarge,
+							fontWeight = FontWeight.Bold
+						)
+						Box {
+							AssistChip(
+								onClick = { boolShowSortMenu = true },
+								leadingIcon = {
+									Icon(
+										Icons.AutoMirrored.Filled.Sort,
+										contentDescription = "Sort Tokens",
+										modifier = Modifier.size(16.dp)
+									)
+								},
+								label = { Text(enumSortOption.stringLabel) }
+							)
+							DropdownMenu(
+								expanded = boolShowSortMenu,
+								onDismissRequest = { boolShowSortMenu = false }
+							) {
+								TokenSortOption.entries.forEach { enumOption ->
+									DropdownMenuItem(
+										text = {
+											Text(
+												text = enumOption.stringLabel,
+												fontWeight = if (enumSortOption == enumOption) FontWeight.Bold else FontWeight.Normal
+											)
+										},
+										onClick = {
+											enumSortOption = enumOption
+											boolShowSortMenu = false
+										}
+									)
+								}
+							}
+						}
+					}
 					Text(
-						text = "Tokens & Variables",
-						style = MaterialTheme.typography.titleLarge,
-						fontWeight = FontWeight.Bold
-					)
-					Text(
-						text = "Define reusable {tokens} for Geofences, Sounds, Webhooks, ShareX, Text, Numbers, and Paths. Mark a token as Per-Device to reset it to [undefined] when importing onto a new device.",
+						text = "Define reusable {tokens} for Geofences, Time/Date, Sounds, Webhooks, ShareX, Text, Numbers, Paths, and Token Groups. Mark a token as Per-Device to reset it to [undefined] when importing onto a new device.",
 						style = MaterialTheme.typography.bodySmall,
 						color = MaterialTheme.colorScheme.onSurfaceVariant
 					)
@@ -1570,6 +1644,207 @@ fun UserTokenEditDialog(
 				}
 			) {
 				Text("Save Token")
+			}
+		},
+		dismissButton = {
+			TextButton(onClick = onDismiss) {
+				Text("Cancel")
+			}
+		}
+	)
+}
+
+
+// ---- Selective Cross-App Token Import Dialog ----
+
+/**
+ * Modal picker allowing the user to selectively import tokens from another Triggered app's JSON backup.
+ * Tokens are grouped under tappable [TokenType] headers (e.g. `Geofence`, `Time`, `Text`) so the user can
+ * toggle entire categories or individual tokens before importing.
+ *
+ * @param stringSourceLabel Source app label (e.g. `"Triggered Live Wallpaper"` or `"Triggered Device Actions"`).
+ * @param listAvailableTokens Tokens parsed from the selected JSON file.
+ * @param onDismiss Dismiss callback.
+ * @param onConfirmImport Invoked with the subset of selected [UserToken]s to import.
+ */
+@Composable
+fun SelectiveTokenImportDialog(
+	stringSourceLabel: String,
+	listAvailableTokens: List<UserToken>,
+	onDismiss: () -> Unit,
+	onConfirmImport: (List<UserToken>) -> Unit
+) {
+	var setSelectedIds by remember(listAvailableTokens) {
+		mutableStateOf(listAvailableTokens.map { it.stringId }.toSet())
+	}
+
+	val listGroupedByType = remember(listAvailableTokens) {
+		TokenType.entries
+			.mapNotNull { enumType ->
+				val listItems = listAvailableTokens
+					.filter { it.enumType == enumType }
+					.sortedBy { it.stringDisplayName.lowercase(Locale.US) }
+				if (listItems.isEmpty()) null else enumType to listItems
+			}
+	}
+
+	AlertDialog(
+		onDismissRequest = onDismiss,
+		properties = DialogProperties(usePlatformDefaultWidth = false),
+		modifier = Modifier
+			.fillMaxWidth(0.95f)
+			.padding(vertical = 16.dp),
+		title = {
+			Column {
+				Text("Import from $stringSourceLabel", fontWeight = FontWeight.Bold)
+				Text(
+					text = "Tap any type header to toggle all tokens in that group, or pick individual tokens.",
+					style = MaterialTheme.typography.bodySmall,
+					color = MaterialTheme.colorScheme.onSurfaceVariant
+				)
+			}
+		},
+		text = {
+			Column(
+				modifier = Modifier.fillMaxWidth(),
+				verticalArrangement = Arrangement.spacedBy(8.dp)
+			) {
+				Row(
+					modifier = Modifier.fillMaxWidth(),
+					horizontalArrangement = Arrangement.spacedBy(8.dp)
+				) {
+					OutlinedButton(
+						onClick = { setSelectedIds = listAvailableTokens.map { it.stringId }.toSet() },
+						modifier = Modifier.weight(1f)
+					) {
+						Text("Select All (${listAvailableTokens.size})")
+					}
+					OutlinedButton(
+						onClick = { setSelectedIds = emptySet() },
+						modifier = Modifier.weight(1f)
+					) {
+						Text("Select None")
+					}
+				}
+
+				if (listGroupedByType.isEmpty()) {
+					Text(
+						text = "No compatible tokens were found in this JSON file.",
+						style = MaterialTheme.typography.bodyMedium,
+						color = MaterialTheme.colorScheme.onSurfaceVariant
+					)
+				} else {
+					LazyColumn(
+						modifier = Modifier
+							.fillMaxWidth()
+							.height(360.dp),
+						verticalArrangement = Arrangement.spacedBy(6.dp)
+					) {
+						listGroupedByType.forEach { (enumType, listGroupTokens) ->
+							val intSelectedInGroup = listGroupTokens.count { it.stringId in setSelectedIds }
+							val enumTriState = when (intSelectedInGroup) {
+								0 -> ToggleableState.Off
+								listGroupTokens.size -> ToggleableState.On
+								else -> ToggleableState.Indeterminate
+							}
+							val funcToggleGroup = {
+								val setGroupIds = listGroupTokens.map { it.stringId }.toSet()
+								setSelectedIds = if (intSelectedInGroup == listGroupTokens.size) {
+									setSelectedIds - setGroupIds
+								} else {
+									setSelectedIds + setGroupIds
+								}
+							}
+
+							item(key = "hdr_${enumType.name}") {
+								Surface(
+									shape = MaterialTheme.shapes.small,
+									color = MaterialTheme.colorScheme.secondaryContainer,
+									modifier = Modifier
+										.fillMaxWidth()
+										.clickable { funcToggleGroup() }
+								) {
+									Row(
+										modifier = Modifier
+											.fillMaxWidth()
+											.padding(horizontal = 8.dp, vertical = 6.dp),
+										verticalAlignment = Alignment.CenterVertically,
+										horizontalArrangement = Arrangement.spacedBy(8.dp)
+									) {
+										TriStateCheckbox(
+											state = enumTriState,
+											onClick = funcToggleGroup
+										)
+										Icon(
+											imageVector = getTokenTypeIcon(enumType),
+											contentDescription = null,
+											tint = MaterialTheme.colorScheme.onSecondaryContainer,
+											modifier = Modifier.size(18.dp)
+										)
+										Text(
+											text = "${enumType.stringLabel} ($intSelectedInGroup/${listGroupTokens.size})",
+											style = MaterialTheme.typography.titleSmall,
+											fontWeight = FontWeight.Bold,
+											color = MaterialTheme.colorScheme.onSecondaryContainer,
+											modifier = Modifier.weight(1f)
+										)
+									}
+								}
+							}
+
+							items(listGroupTokens, key = { "tok_${it.stringId}" }) { objTok ->
+								val boolChecked = objTok.stringId in setSelectedIds
+								val funcToggleItem = {
+									setSelectedIds = if (boolChecked) {
+										setSelectedIds - objTok.stringId
+									} else {
+										setSelectedIds + objTok.stringId
+									}
+								}
+								Row(
+									modifier = Modifier
+										.fillMaxWidth()
+										.clickable { funcToggleItem() }
+										.padding(start = 20.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+									verticalAlignment = Alignment.CenterVertically,
+									horizontalArrangement = Arrangement.spacedBy(8.dp)
+								) {
+									Checkbox(
+										checked = boolChecked,
+										onCheckedChange = { funcToggleItem() }
+									)
+									Column(modifier = Modifier.weight(1f)) {
+										Text(
+											text = objTok.stringDisplayName,
+											style = MaterialTheme.typography.bodyMedium,
+											fontWeight = FontWeight.SemiBold,
+											maxLines = 1,
+											overflow = TextOverflow.Ellipsis
+										)
+										Text(
+											text = "${objTok.getPlaceholder()} • ${objTok.getDisplaySummary(listAvailableTokens)}",
+											style = MaterialTheme.typography.bodySmall,
+											color = MaterialTheme.colorScheme.onSurfaceVariant,
+											maxLines = 1,
+											overflow = TextOverflow.Ellipsis
+										)
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		confirmButton = {
+			Button(
+				enabled = setSelectedIds.isNotEmpty(),
+				onClick = {
+					val listSelected = listAvailableTokens.filter { it.stringId in setSelectedIds }
+					onConfirmImport(listSelected)
+				}
+			) {
+				Text("Import Selected (${setSelectedIds.size})")
 			}
 		},
 		dismissButton = {

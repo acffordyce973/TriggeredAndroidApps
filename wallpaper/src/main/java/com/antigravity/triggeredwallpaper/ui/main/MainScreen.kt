@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -51,8 +52,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation3.runtime.NavKey
 import com.antigravity.triggeredcore.model.CoreListItemKind
+import com.antigravity.triggeredcore.model.TokenKeyHelper
 import com.antigravity.triggeredcore.model.TokenType
+import com.antigravity.triggeredcore.model.UserToken
 import com.antigravity.triggeredcore.ui.tokens.CoreTokensTab
+import com.antigravity.triggeredcore.ui.tokens.SelectiveTokenImportDialog
 import com.antigravity.triggeredwallpaper.engine.DeviceStateManager
 import com.antigravity.triggeredwallpaper.ui.tabs.ConflictsTab
 import com.antigravity.triggeredwallpaper.ui.tabs.FolderSetsTab
@@ -90,20 +94,32 @@ fun MainScreen(
 		uiState.listUserTokens.count { it.boolIsUndefined }
 	}
 
-	val objImportGeofencesLauncher = rememberLauncherForActivityResult(
+	val setWallpaperSupportedTokenTypes = remember {
+		setOf(
+			TokenType.GEOFENCE,
+			TokenType.LIST,
+			TokenType.TEXT,
+			TokenType.NUMBER,
+			TokenType.TIME,
+			TokenType.DATE,
+			TokenType.DATETIME,
+			TokenType.FILE_PATH
+		)
+	}
+	var listPendingExternalImportTokens by remember { mutableStateOf<List<UserToken>?>(null) }
+
+	val objImportExternalJsonLauncher = rememberLauncherForActivityResult(
 		ActivityResultContracts.OpenDocument()
 	) { uriPicked ->
 		if (uriPicked != null) {
 			runCatching {
 				val stringJson = context.contentResolver.openInputStream(uriPicked)
 					?.bufferedReader()?.use { it.readText() } ?: ""
-				viewModel.importGeofencesFromExternalBackup(stringJson) { intCount ->
-					val stringMsg = when {
-						intCount < 0 -> "Failed to parse geofences JSON."
-						intCount == 0 -> "No geofences found in selected file."
-						else -> "Imported $intCount geofence(s)."
-					}
-					Toast.makeText(context, stringMsg, Toast.LENGTH_LONG).show()
+				val listParsed = TokenKeyHelper.parseTokensFromExternalJson(stringJson, setWallpaperSupportedTokenTypes)
+				when {
+					listParsed == null -> Toast.makeText(context, "Failed to parse JSON file.", Toast.LENGTH_LONG).show()
+					listParsed.isEmpty() -> Toast.makeText(context, "No compatible tokens found in selected file.", Toast.LENGTH_LONG).show()
+					else -> listPendingExternalImportTokens = listParsed
 				}
 			}
 		}
@@ -302,12 +318,12 @@ fun MainScreen(
 						onDeleteToken = { viewModel.deleteUserToken(it) },
 						onExtraHeaderContent = {
 							OutlinedButton(
-								onClick = { objImportGeofencesLauncher.launch(arrayOf("application/json", "*/*")) },
+								onClick = { objImportExternalJsonLauncher.launch(arrayOf("application/json", "*/*")) },
 								modifier = Modifier.fillMaxWidth()
 							) {
 								Icon(Icons.Default.FileDownload, contentDescription = null)
 								Spacer(Modifier.width(8.dp))
-								Text("Import Geofences from Triggered Actions JSON")
+								Text("Import from Triggered Actions JSON")
 							}
 						}
 					)
@@ -323,10 +339,33 @@ fun MainScreen(
 						onDeleteGeofence = { viewModel.deleteGeofence(it) },
 						onExportConfig = { viewModel.exportConfiguration(it) },
 						onImportConfig = { json, cb -> viewModel.importConfiguration(json, cb) },
-						onImportExternalGeofences = { json, cb -> viewModel.importGeofencesFromExternalBackup(json, cb) }
+						onImportExternalGeofences = { json, cb ->
+							val listParsed = TokenKeyHelper.parseTokensFromExternalJson(json, setWallpaperSupportedTokenTypes)
+							if (listParsed == null) {
+								cb(-1)
+							} else if (listParsed.isEmpty()) {
+								cb(0)
+							} else {
+								listPendingExternalImportTokens = listParsed
+							}
+						}
 					)
 				}
 			}
 		}
+	}
+
+	listPendingExternalImportTokens?.let { listCandidates ->
+		SelectiveTokenImportDialog(
+			stringSourceLabel = "Triggered Actions JSON",
+			listAvailableTokens = listCandidates,
+			onDismiss = { listPendingExternalImportTokens = null },
+			onConfirmImport = { listSelected ->
+				viewModel.importSelectedTokens(listSelected) { intCount ->
+					Toast.makeText(context, "Imported $intCount token(s).", Toast.LENGTH_LONG).show()
+				}
+				listPendingExternalImportTokens = null
+			}
+		)
 	}
 }

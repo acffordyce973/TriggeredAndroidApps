@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,17 +14,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,6 +72,12 @@ private data class TokenTemplateExample(
 	val stringRenderedPreview: String
 )
 
+private enum class TokenRefSortMode(val stringLabel: String) {
+	CATEGORY("Category"),
+	ALPHA_ASC("A–Z"),
+	ALPHA_DESC("Z–A")
+}
+
 /**
  * Nearly full-screen modal reference dialog documenting every supported `{context}` token,
  * its live output across triggers, and concrete copyable/insertable template examples.
@@ -82,6 +94,8 @@ fun TokenReferenceDialog(
 	val objContext = LocalContext.current
 	val listCustomTokens by ActionsRepository.getInstance(objContext).flowUserTokens.collectAsStateWithLifecycle()
 	var stringSearch by remember { mutableStateOf("") }
+	var enumSortMode by remember { mutableStateOf(TokenRefSortMode.CATEGORY) }
+	var boolShowSortMenu by remember { mutableStateOf(false) }
 
 	val listCustomEntries = remember(listCustomTokens) {
 		listCustomTokens.flatMap { objTok ->
@@ -317,7 +331,17 @@ fun TokenReferenceDialog(
 		}
 	}
 
-	val mapGrouped = remember(listFiltered) { listFiltered.groupBy { it.stringCategory } }
+	val mapGrouped = remember(listFiltered, enumSortMode) {
+		when (enumSortMode) {
+			TokenRefSortMode.CATEGORY -> listFiltered.groupBy { it.stringCategory }
+			TokenRefSortMode.ALPHA_ASC -> mapOf(
+				"All Tokens (A–Z)" to listFiltered.sortedBy { it.stringToken.lowercase() }
+			)
+			TokenRefSortMode.ALPHA_DESC -> mapOf(
+				"All Tokens (Z–A)" to listFiltered.sortedByDescending { it.stringToken.lowercase() }
+			)
+		}
+	}
 
 	Dialog(
 		onDismissRequest = onDismiss,
@@ -356,21 +380,59 @@ fun TokenReferenceDialog(
 					verticalArrangement = Arrangement.spacedBy(12.dp)
 				) {
 					item(key = "search_bar") {
-						OutlinedTextField(
-							value = stringSearch,
-							onValueChange = { stringSearch = it },
-							placeholder = { Text("Search tokens (e.g. battery, charging, match, wifi)...") },
-							leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-							trailingIcon = {
-								if (stringSearch.isNotEmpty()) {
-									IconButton(onClick = { stringSearch = "" }) {
-										Icon(Icons.Default.Clear, contentDescription = "Clear")
+						Row(
+							modifier = Modifier.fillMaxWidth(),
+							horizontalArrangement = Arrangement.spacedBy(8.dp),
+							verticalAlignment = Alignment.CenterVertically
+						) {
+							OutlinedTextField(
+								value = stringSearch,
+								onValueChange = { stringSearch = it },
+								placeholder = { Text("Search tokens (e.g. battery, match, wifi)...") },
+								leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+								trailingIcon = {
+									if (stringSearch.isNotEmpty()) {
+										IconButton(onClick = { stringSearch = "" }) {
+											Icon(Icons.Default.Clear, contentDescription = "Clear")
+										}
+									}
+								},
+								singleLine = true,
+								modifier = Modifier.weight(1f)
+							)
+							Box {
+								AssistChip(
+									onClick = { boolShowSortMenu = true },
+									leadingIcon = {
+										Icon(
+											Icons.AutoMirrored.Filled.Sort,
+											contentDescription = "Sort",
+											modifier = Modifier.size(16.dp)
+										)
+									},
+									label = { Text(enumSortMode.stringLabel) }
+								)
+								DropdownMenu(
+									expanded = boolShowSortMenu,
+									onDismissRequest = { boolShowSortMenu = false }
+								) {
+									TokenRefSortMode.entries.forEach { enumMode ->
+										DropdownMenuItem(
+											text = {
+												Text(
+													text = enumMode.stringLabel,
+													fontWeight = if (enumSortMode == enumMode) FontWeight.Bold else FontWeight.Normal
+												)
+											},
+											onClick = {
+												enumSortMode = enumMode
+												boolShowSortMenu = false
+											}
+										)
 									}
 								}
-							},
-							singleLine = true,
-							modifier = Modifier.fillMaxWidth()
-						)
+							}
+						}
 					}
 
 					mapGrouped.forEach { (stringCategory, listEntries) ->

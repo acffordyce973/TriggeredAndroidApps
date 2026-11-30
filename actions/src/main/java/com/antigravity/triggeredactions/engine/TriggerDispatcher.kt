@@ -2,21 +2,25 @@ package com.antigravity.triggeredactions.engine
 
 import android.app.NotificationManager
 import android.content.Context
+import android.media.AudioManager
 import android.util.Log
 import com.antigravity.triggeredactions.data.ActionsRepository
 import com.antigravity.triggeredactions.model.ActionSet
 import com.antigravity.triggeredactions.model.BatteryThresholdOperator
 import com.antigravity.triggeredactions.model.CallEventDirection
 import com.antigravity.triggeredactions.model.ChargingSourceFilter
+import com.antigravity.triggeredactions.model.DndConditionMode
 import com.antigravity.triggeredactions.model.GeofenceArea
 import com.antigravity.triggeredactions.model.GeofenceTransitionMode
 import com.antigravity.triggeredactions.model.LiveDeviceState
 import com.antigravity.triggeredactions.model.MissedCallFilter
 import com.antigravity.triggeredactions.model.NotificationDismissReason
+import com.antigravity.triggeredactions.model.RingerModeFilter
 import com.antigravity.triggeredactions.model.SetAction
 import com.antigravity.triggeredactions.model.SetTrigger
 import com.antigravity.triggeredactions.model.TextMatchMode
 import com.antigravity.triggeredactions.model.TriggerEventContext
+import com.antigravity.triggeredactions.model.VolumeChannel
 import com.antigravity.triggeredactions.service.TriggeredExecutionService
 import com.antigravity.triggeredcore.model.TokenKeyHelper
 import com.antigravity.triggeredcore.model.UserToken
@@ -851,6 +855,236 @@ object TriggerDispatcher {
 				}
 				TriggeredExecutionService.enqueueActionSet(objContext, objEffectiveSet, objCtx)
 			}
+		}
+	}
+
+	/**
+	 * Dispatches app install / update / uninstall events (`ACTION_PACKAGE_ADDED`, `ACTION_PACKAGE_REPLACED`, `ACTION_PACKAGE_REMOVED`).
+	 */
+	suspend fun onAppPackageEvent(
+		objContext: Context,
+		stringPackageName: String,
+		stringAppLabel: String,
+		stringEventKind: String
+	) {
+		val listUserTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
+		val objBase = TriggerEventContext(
+			stringTriggerType = "App Package",
+			stringTriggerSummary = "App $stringEventKind: ${stringAppLabel.ifBlank { stringPackageName }}",
+			stringTriggerOption = stringEventKind,
+			stringTriggerFilter = stringPackageName,
+			stringTriggerTitle = stringAppLabel.ifBlank { stringPackageName },
+			stringTriggerText = stringPackageName,
+			stringTriggerSource = stringPackageName,
+			stringMatchedValue = stringPackageName
+		)
+		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
+			if (objTrigger is SetTrigger.AppPackageEventTrigger) {
+				val boolEventOk = when (stringEventKind) {
+					"Installed" -> objTrigger.boolOnInstalled
+					"Updated" -> objTrigger.boolOnUpdated
+					"Removed" -> objTrigger.boolOnRemoved
+					else -> false
+				}
+				if (!boolEventOk) return@dispatchEvent null
+				val boolPkgOk = objTrigger.packageMatchMode == TextMatchMode.ANY ||
+					objTrigger.stringPackageFilter.isBlank() ||
+					ContextTemplateEngine.evaluateTextMatch(
+						stringPackageName,
+						objTrigger.packageMatchMode,
+						objTrigger.stringPackageFilter,
+						listUserTokens
+					).boolMatched ||
+					ContextTemplateEngine.evaluateTextMatch(
+						stringAppLabel,
+						objTrigger.packageMatchMode,
+						objTrigger.stringPackageFilter,
+						listUserTokens
+					).boolMatched
+				if (boolPkgOk) objCtx else null
+			} else null
+		}
+	}
+
+	/**
+	 * Dispatches Do Not Disturb interruption filter changes (`ACTION_INTERRUPTION_FILTER_CHANGED`).
+	 */
+	suspend fun onDndChanged(objContext: Context, intNewFilter: Int) {
+		val stringDndLabel = when (intNewFilter) {
+			NotificationManager.INTERRUPTION_FILTER_ALL -> "Off"
+			NotificationManager.INTERRUPTION_FILTER_PRIORITY -> "Priority"
+			NotificationManager.INTERRUPTION_FILTER_ALARMS -> "Alarms"
+			NotificationManager.INTERRUPTION_FILTER_NONE -> "Total Silence"
+			else -> "Unknown"
+		}
+		val objBase = TriggerEventContext(
+			stringTriggerType = "Do Not Disturb",
+			stringTriggerSummary = "Do Not Disturb -> $stringDndLabel",
+			stringTriggerOption = stringDndLabel,
+			stringMatchedValue = stringDndLabel,
+			stringDeviceDnd = stringDndLabel
+		)
+		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
+			if (objTrigger is SetTrigger.DndChangedTrigger) {
+				if (objTrigger.boolAnyChange) {
+					objCtx
+				} else {
+					val boolMatchesTarget = when (objTrigger.targetMode) {
+						DndConditionMode.DND_OFF -> intNewFilter == NotificationManager.INTERRUPTION_FILTER_ALL
+						DndConditionMode.ANY_DND_ON -> intNewFilter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+							intNewFilter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+						DndConditionMode.PRIORITY_ONLY -> intNewFilter == NotificationManager.INTERRUPTION_FILTER_PRIORITY
+						DndConditionMode.ALARMS_ONLY -> intNewFilter == NotificationManager.INTERRUPTION_FILTER_ALARMS
+						DndConditionMode.TOTAL_SILENCE -> intNewFilter == NotificationManager.INTERRUPTION_FILTER_NONE
+					}
+					if (boolMatchesTarget) objCtx else null
+				}
+			} else null
+		}
+	}
+
+	/**
+	 * Dispatches Screen Brightness changes observed via Settings `ContentObserver`.
+	 */
+	suspend fun onBrightnessChanged(objContext: Context, intPreviousPct: Int, intCurrentPct: Int) {
+		if (intPreviousPct == intCurrentPct) return
+		val listUserTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
+		val objBase = TriggerEventContext(
+			stringTriggerType = "Brightness Changed",
+			stringTriggerSummary = "Brightness at $intCurrentPct%",
+			stringTriggerOption = "$intCurrentPct%",
+			stringMatchedValue = "$intCurrentPct%"
+		)
+		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
+			if (objTrigger is SetTrigger.BrightnessChangedTrigger) {
+				if (objTrigger.boolAnyChange) {
+					objCtx
+				} else {
+					val intTarget = if (objTrigger.stringBrightnessPercentToken.isNotBlank()) {
+						TokenKeyHelper.resolveNumberToken(objTrigger.stringBrightnessPercentToken, listUserTokens)
+							?.toInt()?.coerceIn(0, 100) ?: return@dispatchEvent null
+					} else {
+						objTrigger.intBrightnessPercent.coerceIn(0, 100)
+					}
+					val boolHit = when (objTrigger.thresholdOperator) {
+						BatteryThresholdOperator.DROPS_AT_OR_BELOW,
+						BatteryThresholdOperator.LESS_THAN_OR_EQUAL -> intPreviousPct > intTarget && intCurrentPct <= intTarget
+						BatteryThresholdOperator.RISES_AT_OR_ABOVE,
+						BatteryThresholdOperator.GREATER_THAN_OR_EQUAL -> intPreviousPct < intTarget && intCurrentPct >= intTarget
+						BatteryThresholdOperator.EQUALS -> intCurrentPct == intTarget
+					}
+					if (boolHit) objCtx.copy(stringTriggerFilter = "${objTrigger.thresholdOperator.name} $intTarget%") else null
+				}
+			} else null
+		}
+	}
+
+	/**
+	 * Dispatches audio channel volume changes and ringer mode transitions (`Loud` / `Vibrate` / `Silent`).
+	 */
+	suspend fun onVolumeOrRingerChanged(
+		objContext: Context,
+		enumChannel: VolumeChannel?,
+		intPreviousPct: Int,
+		intCurrentPct: Int,
+		intRingerMode: Int
+	) {
+		val listUserTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
+		val stringRingerLabel = when (intRingerMode) {
+			AudioManager.RINGER_MODE_NORMAL -> "Loud"
+			AudioManager.RINGER_MODE_VIBRATE -> "Vibrate"
+			AudioManager.RINGER_MODE_SILENT -> "Silent"
+			else -> "Unknown"
+		}
+		val stringChannelLabel = enumChannel?.stringLabel ?: "Ringer Mode"
+		val stringSummary = if (enumChannel != null) {
+			"${enumChannel.stringLabel} Volume $intCurrentPct% ($stringRingerLabel)"
+		} else {
+			"Ringer Mode -> $stringRingerLabel"
+		}
+		val objBase = TriggerEventContext(
+			stringTriggerType = "Volume Changed",
+			stringTriggerSummary = stringSummary,
+			stringTriggerOption = if (enumChannel != null) "$intCurrentPct%" else stringRingerLabel,
+			stringTriggerFilter = stringChannelLabel,
+			stringMatchedValue = if (enumChannel != null) "$intCurrentPct%" else stringRingerLabel
+		)
+		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
+			if (objTrigger is SetTrigger.VolumeChangedTrigger) {
+				if (objTrigger.ringerModeFilter != RingerModeFilter.ANY &&
+					!ConditionEvaluator.matchesRingerMode(objTrigger.ringerModeFilter, intRingerMode)
+				) {
+					return@dispatchEvent null
+				}
+				if (enumChannel != null && objTrigger.listChannels.isNotEmpty() && enumChannel !in objTrigger.listChannels) {
+					return@dispatchEvent null
+				}
+				if (enumChannel == null && objTrigger.ringerModeFilter == RingerModeFilter.ANY && objTrigger.listChannels.isNotEmpty()) {
+					// Pure ringer mode event when trigger is watching specific channels without a ringer mode filter
+					return@dispatchEvent null
+				}
+				if (objTrigger.boolAnyChange || enumChannel == null) {
+					objCtx
+				} else {
+					val intTarget = if (objTrigger.stringVolumePercentToken.isNotBlank()) {
+						TokenKeyHelper.resolveNumberToken(objTrigger.stringVolumePercentToken, listUserTokens)
+							?.toInt()?.coerceIn(0, 100) ?: return@dispatchEvent null
+					} else {
+						objTrigger.intVolumePercent.coerceIn(0, 100)
+					}
+					val boolHit = when (objTrigger.thresholdOperator) {
+						BatteryThresholdOperator.DROPS_AT_OR_BELOW,
+						BatteryThresholdOperator.LESS_THAN_OR_EQUAL -> intPreviousPct > intTarget && intCurrentPct <= intTarget
+						BatteryThresholdOperator.RISES_AT_OR_ABOVE,
+						BatteryThresholdOperator.GREATER_THAN_OR_EQUAL -> intPreviousPct < intTarget && intCurrentPct >= intTarget
+						BatteryThresholdOperator.EQUALS -> intCurrentPct == intTarget
+					}
+					if (boolHit) objCtx else null
+				}
+			} else null
+		}
+	}
+
+	/**
+	 * Executes a specific [ActionSet] triggered directly from the Android Share Menu.
+	 */
+	suspend fun onShareMenuTriggered(
+		objContext: Context,
+		objSet: ActionSet,
+		objTrigger: SetTrigger.ShareMenuTrigger,
+		stringMimeType: String,
+		stringTitle: String,
+		stringText: String,
+		stringFilePathOrSource: String
+	) {
+		val objRepo = ActionsRepository.getInstance(objContext)
+		objRepo.ensureLoaded()
+		val listGeofences = objRepo.flowGeofences.value
+		val objState = DeviceStateCollector.refreshDeviceState(objContext)
+		val objCtx = enrichWithDeviceState(
+			TriggerEventContext(
+				stringTriggerType = "Share Menu",
+				stringTriggerSummary = "Shared to \"${objTrigger.stringShareLabel.ifBlank { objSet.stringName }}\"",
+				stringTriggerOption = objTrigger.stringShareLabel.ifBlank { objSet.stringName },
+				stringTriggerFilter = stringMimeType,
+				stringTriggerTitle = stringTitle,
+				stringTriggerText = stringText,
+				stringTriggerSource = stringFilePathOrSource,
+				stringMatchedValue = stringFilePathOrSource.ifBlank { stringText }
+			),
+			objState,
+			listGeofences
+		)
+		if (ConditionEvaluator.evaluateSetConditions(
+				objSet = objSet,
+				objState = objState,
+				listGeofences = listGeofences,
+				objEventContext = objCtx,
+				boolIgnoreUnsupported = objRepo.flowSettings.value.boolIgnoreUnsupportedConditions,
+				listUserTokens = objRepo.flowUserTokens.value
+			)
+		) {
+			TriggeredExecutionService.enqueueActionSet(objContext, objSet, objCtx)
 		}
 	}
 

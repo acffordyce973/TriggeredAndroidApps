@@ -47,14 +47,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.antigravity.triggeredactions.data.ActionsRepository
 import com.antigravity.triggeredactions.engine.ActionExecutor
 import com.antigravity.triggeredactions.engine.ContextTemplateEngine
 import com.antigravity.triggeredactions.model.DndTargetMode
+import com.antigravity.triggeredactions.model.RingerModeFilter
 import com.antigravity.triggeredactions.model.SetAction
 import com.antigravity.triggeredactions.model.ShareXProfile
 import com.antigravity.triggeredactions.model.SmsRecipientMode
 import com.antigravity.triggeredactions.model.SoundProfile
 import com.antigravity.triggeredactions.model.SystemActivityPreset
+import com.antigravity.triggeredactions.model.VolumeChannel
 import com.antigravity.triggeredactions.model.WebhookProfile
 
 /**
@@ -83,6 +87,7 @@ fun AddActionTypeDialog(
 		},
 		"Set Do Not Disturb (DnD)" to { SetAction.SetDndAction() },
 		"Change Screen Brightness" to { SetAction.SetBrightnessAction() },
+		"Set Channel Volume / Ringer Mode" to { SetAction.SetVolumeAction() },
 		"End / Reject Active Phone Call" to { SetAction.EndCallAction() },
 		"Send SMS Message" to { SetAction.SendSmsAction() },
 		"Send Webhook (Discord / HTTP)" to {
@@ -148,6 +153,7 @@ fun ActionStepEditorCard(
 	onDelete: () -> Unit
 ) {
 	val objContext = LocalContext.current
+	val listAllUserTokens by ActionsRepository.getInstance(objContext).flowUserTokens.collectAsStateWithLifecycle()
 	var boolShowAppPicker by remember { mutableStateOf(false) }
 	var boolShowActivityPicker by remember { mutableStateOf(false) }
 	var boolShowShortcutPicker by remember { mutableStateOf(false) }
@@ -330,26 +336,97 @@ fun ActionStepEditorCard(
 						)
 					}
 					if (!objAction.boolAutoBrightness) {
-						Text(
-							text = "Screen Brightness: ${objAction.intBrightnessPercent}%",
-							style = MaterialTheme.typography.labelLarge
-						)
-						Slider(
-							value = objAction.intBrightnessPercent.toFloat(),
-							onValueChange = { floatVal ->
-								onUpdate(objAction.copy(intBrightnessPercent = floatVal.toInt().coerceIn(0, 100)))
+						BatteryPercentWithTokenEditor(
+							stringLabel = "Screen Brightness (%)",
+							intPercent = objAction.intBrightnessPercent,
+							stringTokenRef = objAction.stringBrightnessPercentToken,
+							listAllTokens = listAllUserTokens,
+							intMinValue = 0,
+							intMaxValue = 100,
+							onPercentChanged = { intPct ->
+								onUpdate(objAction.copy(intBrightnessPercent = intPct, stringBrightnessPercentToken = ""))
 							},
-							valueRange = 0f..100f,
-							modifier = Modifier.fillMaxWidth()
+							onTokenChanged = { stringTok ->
+								onUpdate(objAction.copy(stringBrightnessPercentToken = stringTok))
+							}
 						)
+						if (objAction.stringBrightnessPercentToken.isBlank()) {
+							Slider(
+								value = objAction.intBrightnessPercent.toFloat(),
+								onValueChange = { floatVal ->
+									onUpdate(objAction.copy(intBrightnessPercent = floatVal.toInt().coerceIn(0, 100)))
+								},
+								valueRange = 0f..100f,
+								modifier = Modifier.fillMaxWidth()
+							)
+							FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+								listOf(10, 25, 50, 75, 100).forEach { intPreset ->
+									FilterChip(
+										selected = objAction.intBrightnessPercent == intPreset,
+										onClick = { onUpdate(objAction.copy(intBrightnessPercent = intPreset)) },
+										label = { Text("$intPreset%") }
+									)
+								}
+							}
+						}
+					}
+				}
+
+				is SetAction.SetVolumeAction -> {
+					Text("Ringer Mode Override (Optional):", style = MaterialTheme.typography.labelMedium)
+					FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+						RingerModeFilter.entries.forEach { enumMode ->
+							FilterChip(
+								selected = objAction.ringerModeTarget == enumMode,
+								onClick = { onUpdate(objAction.copy(ringerModeTarget = enumMode)) },
+								label = { Text(if (enumMode == RingerModeFilter.ANY) "Unchanged" else enumMode.stringLabel, style = MaterialTheme.typography.labelSmall) }
+							)
+						}
+					}
+					Row(
+						modifier = Modifier.fillMaxWidth(),
+						verticalAlignment = Alignment.CenterVertically,
+						horizontalArrangement = Arrangement.SpaceBetween
+					) {
+						Text("Set Specific Channel Volume", fontWeight = FontWeight.SemiBold)
+						Switch(
+							checked = objAction.boolChangeChannelVolume,
+							onCheckedChange = { onUpdate(objAction.copy(boolChangeChannelVolume = it)) }
+						)
+					}
+					if (objAction.boolChangeChannelVolume) {
 						FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-							listOf(10, 25, 50, 75, 100).forEach { intPreset ->
+							VolumeChannel.entries.forEach { enumCh ->
 								FilterChip(
-									selected = objAction.intBrightnessPercent == intPreset,
-									onClick = { onUpdate(objAction.copy(intBrightnessPercent = intPreset)) },
-									label = { Text("$intPreset%") }
+									selected = objAction.channel == enumCh,
+									onClick = { onUpdate(objAction.copy(channel = enumCh)) },
+									label = { Text(enumCh.stringLabel, style = MaterialTheme.typography.labelSmall) }
 								)
 							}
+						}
+						BatteryPercentWithTokenEditor(
+							stringLabel = "${objAction.channel.stringLabel} Volume (%)",
+							intPercent = objAction.intVolumePercent,
+							stringTokenRef = objAction.stringVolumePercentToken,
+							listAllTokens = listAllUserTokens,
+							intMinValue = 0,
+							intMaxValue = 100,
+							onPercentChanged = { intPct ->
+								onUpdate(objAction.copy(intVolumePercent = intPct, stringVolumePercentToken = ""))
+							},
+							onTokenChanged = { stringTok ->
+								onUpdate(objAction.copy(stringVolumePercentToken = stringTok))
+							}
+						)
+						if (objAction.stringVolumePercentToken.isBlank()) {
+							Slider(
+								value = objAction.intVolumePercent.toFloat(),
+								onValueChange = { floatVal ->
+									onUpdate(objAction.copy(intVolumePercent = floatVal.toInt().coerceIn(0, 100)))
+								},
+								valueRange = 0f..100f,
+								modifier = Modifier.fillMaxWidth()
+							)
 						}
 					}
 				}
@@ -734,16 +811,20 @@ fun ActionStepEditorCard(
 							onCheckedChange = { onUpdate(objAction.copy(boolWaitUntilCallEndsFirst = it)) }
 						)
 					}
-					PlaceholderHintTextField(
-						stringValue = objAction.intDelaySeconds.toString(),
-						onValueChange = { s ->
-							val intSecs = s.filter { it.isDigit() }.toIntOrNull()?.coerceIn(0, 86400) ?: 0
-							onUpdate(objAction.copy(intDelaySeconds = intSecs))
-						},
+					BatteryPercentWithTokenEditor(
 						stringLabel = "Delay Seconds",
-						stringExampleHint = "e.g. 20",
-						boolSingleLine = true,
-						keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+						intPercent = objAction.intDelaySeconds,
+						stringTokenRef = objAction.stringDelaySecondsToken,
+						listAllTokens = listAllUserTokens,
+						intMinValue = 0,
+						intMaxValue = 86400,
+						stringUnitSuffix = "s",
+						onPercentChanged = { intSecs ->
+							onUpdate(objAction.copy(intDelaySeconds = intSecs, stringDelaySecondsToken = ""))
+						},
+						onTokenChanged = { stringTok ->
+							onUpdate(objAction.copy(stringDelaySecondsToken = stringTok))
+						}
 					)
 				}
 			}

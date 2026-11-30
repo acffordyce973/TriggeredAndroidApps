@@ -391,7 +391,7 @@ fun SettingsTab(
 						},
 						modifier = Modifier.fillMaxWidth()
 					) {
-						Text("Import Geofences from Triggered Actions JSON")
+						Text("Import from Triggered Actions JSON")
 					}
 				}
 			}

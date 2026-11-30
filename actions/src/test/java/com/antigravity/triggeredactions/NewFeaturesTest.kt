@@ -6,12 +6,16 @@ import com.antigravity.triggeredactions.engine.ContextTemplateEngine
 import com.antigravity.triggeredactions.model.ActionSet
 import com.antigravity.triggeredactions.model.BatteryThresholdOperator
 import com.antigravity.triggeredactions.model.LiveDeviceState
+import com.antigravity.triggeredactions.model.RingerModeFilter
 import com.antigravity.triggeredactions.model.SetAction
 import com.antigravity.triggeredactions.model.SetCondition
 import com.antigravity.triggeredactions.model.SetTrigger
+import com.antigravity.triggeredactions.model.ShareContentType
 import com.antigravity.triggeredactions.model.TriggerEventContext
+import com.antigravity.triggeredactions.model.VolumeChannel
 import com.antigravity.triggeredactions.notification.ActionNotificationHelper
 import com.antigravity.triggeredactions.scheduler.ActionAlarmScheduler
+import com.antigravity.triggeredactions.share.ShareTargetManager
 import com.antigravity.triggeredcore.model.TokenType
 import com.antigravity.triggeredcore.model.UserToken
 import org.junit.Assert.assertEquals
@@ -211,5 +215,59 @@ class NewFeaturesTest {
 		val objBare = ActionsRepository.parseActionSetsShareJson(stringBare)
 		assertNotNull(objBare)
 		assertEquals("Bare AI Set", objBare!!.listActionSets[0].stringName)
+	}
+
+	@Test
+	fun testVolumeStatusConditionWithTokenAndRingerMode() {
+		val objVolTok = UserToken(
+			stringKey = "night_media_vol",
+			stringDisplayName = "Night Media Vol",
+			enumType = TokenType.NUMBER,
+			stringTextValue = "25"
+		)
+		val objUndefinedTok = UserToken(
+			stringKey = "night_media_vol",
+			stringDisplayName = "Night Media Vol",
+			enumType = TokenType.NUMBER,
+			boolPerDevice = true,
+			boolIsUndefined = true
+		)
+		val objCond = SetCondition.VolumeStatusCondition(
+			channel = VolumeChannel.MEDIA,
+			boolCheckVolumePercent = true,
+			thresholdOperator = BatteryThresholdOperator.LESS_THAN_OR_EQUAL,
+			stringVolumePercentToken = "{night_media_vol}",
+			ringerModeFilter = RingerModeFilter.VIBRATE
+		)
+		val objStateMatch = LiveDeviceState(
+			intRingerMode = 1, // RINGER_MODE_VIBRATE
+			mapChannelVolumes = mapOf(VolumeChannel.MEDIA to 20)
+		)
+		val objStateWrongMode = LiveDeviceState(
+			intRingerMode = 2, // RINGER_MODE_NORMAL
+			mapChannelVolumes = mapOf(VolumeChannel.MEDIA to 20)
+		)
+
+		assertTrue(
+			ConditionEvaluator.evaluateSingleCondition(objCond, objStateMatch, emptyList(), listUserTokens = listOf(objVolTok))
+		)
+		assertFalse(
+			ConditionEvaluator.evaluateSingleCondition(objCond, objStateWrongMode, emptyList(), listUserTokens = listOf(objVolTok))
+		)
+		assertFalse(
+			ConditionEvaluator.evaluateSingleCondition(objCond, objStateMatch, emptyList(), listUserTokens = listOf(objUndefinedTok))
+		)
+	}
+
+	@Test
+	fun testShareMenuContentTypeMatching() {
+		assertTrue(ShareTargetManager.matchesShareContentType("image/png", "photo.png", listOf(ShareContentType.IMAGE)))
+		assertFalse(ShareTargetManager.matchesShareContentType("video/mp4", "clip.mp4", listOf(ShareContentType.IMAGE)))
+		assertTrue(ShareTargetManager.matchesShareContentType("audio/mpeg", "song.mp3", listOf(ShareContentType.AUDIO)))
+		assertTrue(ShareTargetManager.matchesShareContentType("application/zip", "backup.zip", listOf(ShareContentType.ARCHIVE)))
+		assertTrue(ShareTargetManager.matchesShareContentType("application/octet-stream", "bundle.7z", listOf(ShareContentType.ARCHIVE)))
+		assertTrue(ShareTargetManager.matchesShareContentType("text/plain", "", listOf(ShareContentType.TEXT)))
+		assertTrue(ShareTargetManager.matchesShareContentType("application/pdf", "doc.pdf", listOf(ShareContentType.DOCUMENT)))
+		assertTrue(ShareTargetManager.matchesShareContentType("video/mp4", "clip.mp4", listOf(ShareContentType.ANY)))
 	}
 }

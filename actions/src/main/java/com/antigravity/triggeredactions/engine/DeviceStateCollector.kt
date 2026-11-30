@@ -31,6 +31,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.antigravity.triggeredactions.model.ChargingSourceFilter
 import com.antigravity.triggeredactions.model.LiveDeviceState
+import com.antigravity.triggeredactions.model.VolumeChannel
 import com.antigravity.triggeredactions.service.TriggeredNotificationListenerService
 import com.google.android.gms.location.LocationServices
 import java.util.Calendar
@@ -209,6 +210,50 @@ object DeviceStateCollector {
 	// ---- Snapshot Collection ----
 
 	/**
+	 * Maps a [VolumeChannel] to its corresponding Android [AudioManager] stream constant.
+	 *
+	 * @param channel Target volume channel.
+	 * @return Android `AudioManager.STREAM_*` constant.
+	 */
+	fun getAndroidStreamType(channel: VolumeChannel): Int = when (channel) {
+		VolumeChannel.MEDIA -> AudioManager.STREAM_MUSIC
+		VolumeChannel.NOTIFICATION -> AudioManager.STREAM_NOTIFICATION
+		VolumeChannel.ALARM -> AudioManager.STREAM_ALARM
+		VolumeChannel.RING -> AudioManager.STREAM_RING
+		VolumeChannel.CALL -> AudioManager.STREAM_VOICE_CALL
+	}
+
+	/**
+	 * Maps an Android `AudioManager.STREAM_*` constant back to a [VolumeChannel], or null if untracked.
+	 *
+	 * @param intStreamType Android stream type integer.
+	 * @return Matching [VolumeChannel] or null.
+	 */
+	fun fromAndroidStreamType(intStreamType: Int): VolumeChannel? = when (intStreamType) {
+		AudioManager.STREAM_MUSIC -> VolumeChannel.MEDIA
+		AudioManager.STREAM_NOTIFICATION -> VolumeChannel.NOTIFICATION
+		AudioManager.STREAM_ALARM -> VolumeChannel.ALARM
+		AudioManager.STREAM_RING -> VolumeChannel.RING
+		AudioManager.STREAM_VOICE_CALL -> VolumeChannel.CALL
+		else -> null
+	}
+
+	/**
+	 * Reads the current percentage (`0..100`) of an Android audio channel.
+	 *
+	 * @param objAudioMgr System [AudioManager].
+	 * @param channel Target [VolumeChannel].
+	 * @return Current volume percentage (`0..100`).
+	 */
+	fun getChannelVolumePercent(objAudioMgr: AudioManager, channel: VolumeChannel): Int {
+		return runCatching {
+			val intStream = getAndroidStreamType(channel)
+			val intMax = objAudioMgr.getStreamMaxVolume(intStream)
+			if (intMax <= 0) 0 else ((objAudioMgr.getStreamVolume(intStream) * 100) / intMax).coerceIn(0, 100)
+		}.getOrDefault(0)
+	}
+
+	/**
 	 * Collects a fresh [LiveDeviceState] snapshot and publishes it to [flowLiveState].
 	 *
 	 * @param objContext Android context.
@@ -305,6 +350,19 @@ object DeviceStateCollector {
 		val objNotifMgr = objContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
 		val intDndFilter = objNotifMgr?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL
 
+		// Screen Brightness & Audio Volumes / Ringer Mode
+		val intBrightnessPct = runCatching {
+			val intRaw = Settings.System.getInt(objContext.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+			((intRaw.coerceIn(0, 255) * 100) / 255).coerceIn(0, 100)
+		}.getOrDefault(50)
+
+		val intRingerMode = objAudioMgr?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+		val mapChannelVols = if (objAudioMgr != null) {
+			VolumeChannel.entries.associateWith { enumCh -> getChannelVolumePercent(objAudioMgr, enumCh) }
+		} else {
+			emptyMap()
+		}
+
 		// Telephony Call State
 		val intResolvedCallState = if (boolSupportsTelephony && ContextCompat.checkSelfPermission(
 				objContext,
@@ -350,6 +408,9 @@ object DeviceStateCollector {
 			intCallState = intResolvedCallState,
 			stringActiveCallNumber = stringActiveCallNumber,
 			intDndFilter = intDndFilter,
+			intBrightnessPercent = intBrightnessPct,
+			intRingerMode = intRingerMode,
+			mapChannelVolumes = mapChannelVols,
 			intBatteryPercent = intBatteryPct,
 			boolIsCharging = boolIsCharging,
 			chargingSource = chargingSource,

@@ -59,9 +59,11 @@ import com.antigravity.triggeredactions.ui.tabs.ActionSetsTab
 import com.antigravity.triggeredactions.ui.tabs.RulesAuditTab
 import com.antigravity.triggeredactions.ui.tabs.SettingsTab
 import com.antigravity.triggeredactions.ui.tabs.StatusTab
+import com.antigravity.triggeredcore.model.TokenKeyHelper
 import com.antigravity.triggeredcore.model.TokenType
 import com.antigravity.triggeredcore.model.UserToken
 import com.antigravity.triggeredcore.ui.tokens.CoreTokensTab
+import com.antigravity.triggeredcore.ui.tokens.SelectiveTokenImportDialog
 
 /**
  * Root 5-tab Material 3 scaffold (`Status`, `Sets`, `Tokens`, `Rules`, `Settings`),
@@ -116,20 +118,20 @@ fun MainScreen(
 		objUiState.listUserTokens.count { !isTokenValidOnThisDevice(it) }
 	}
 
-	val objImportGeofencesLauncher = rememberLauncherForActivityResult(
+	var listPendingExternalImportTokens by remember { mutableStateOf<List<UserToken>?>(null) }
+
+	val objImportExternalJsonLauncher = rememberLauncherForActivityResult(
 		ActivityResultContracts.OpenDocument()
 	) { uriPicked ->
 		if (uriPicked != null) {
 			runCatching {
 				val stringJson = objContext.contentResolver.openInputStream(uriPicked)
 					?.bufferedReader()?.use { it.readText() } ?: ""
-				objViewModel.importGeofencesFromExternalBackup(stringJson) { intCount ->
-					val stringMsg = when {
-						intCount < 0 -> "Failed to parse geofences JSON."
-						intCount == 0 -> "No geofences found in selected file."
-						else -> "Imported $intCount geofence token(s)."
-					}
-					Toast.makeText(objContext, stringMsg, Toast.LENGTH_LONG).show()
+				val listParsed = TokenKeyHelper.parseTokensFromExternalJson(stringJson, TokenType.entries.toSet())
+				when {
+					listParsed == null -> Toast.makeText(objContext, "Failed to parse JSON file.", Toast.LENGTH_LONG).show()
+					listParsed.isEmpty() -> Toast.makeText(objContext, "No tokens found in selected file.", Toast.LENGTH_LONG).show()
+					else -> listPendingExternalImportTokens = listParsed
 				}
 			}
 		}
@@ -333,12 +335,12 @@ fun MainScreen(
 						onDeleteToken = { objViewModel.deleteUserToken(it) },
 						onExtraHeaderContent = {
 							OutlinedButton(
-								onClick = { objImportGeofencesLauncher.launch(arrayOf("application/json", "*/*")) },
+								onClick = { objImportExternalJsonLauncher.launch(arrayOf("application/json", "*/*")) },
 								modifier = Modifier.fillMaxWidth()
 							) {
 								Icon(Icons.Default.FileDownload, contentDescription = null)
 								Spacer(Modifier.width(8.dp))
-								Text("Import Geofences from Triggered Wallpaper JSON")
+								Text("Import from Triggered Wallpaper JSON")
 							}
 						}
 					)
@@ -365,11 +367,34 @@ fun MainScreen(
 						onDeleteSound = { objViewModel.deleteSoundProfile(it) },
 						onExportConfig = { objViewModel.exportConfiguration(it) },
 						onImportConfig = { json, cb -> objViewModel.importConfiguration(json, true, cb) },
-						onImportTlwGeofences = { json, cb -> objViewModel.importGeofencesFromExternalBackup(json, cb) },
+						onImportTlwGeofences = { json, cb ->
+							val listParsed = TokenKeyHelper.parseTokensFromExternalJson(json, TokenType.entries.toSet())
+							if (listParsed == null) {
+								cb(-1)
+							} else if (listParsed.isEmpty()) {
+								cb(0)
+							} else {
+								listPendingExternalImportTokens = listParsed
+							}
+						},
 						onJumpToTokensTab = { intSelectedTab = 2 }
 					)
 				}
 			}
 		}
+	}
+
+	listPendingExternalImportTokens?.let { listCandidates ->
+		SelectiveTokenImportDialog(
+			stringSourceLabel = "Triggered Wallpaper JSON",
+			listAvailableTokens = listCandidates,
+			onDismiss = { listPendingExternalImportTokens = null },
+			onConfirmImport = { listSelected ->
+				objViewModel.importSelectedTokens(listSelected) { intCount ->
+					Toast.makeText(objContext, "Imported $intCount token(s).", Toast.LENGTH_LONG).show()
+				}
+				listPendingExternalImportTokens = null
+			}
+		)
 	}
 }

@@ -64,6 +64,11 @@ Every trigger object **must** include `"type"` (polymorphic class discriminator)
 | `"notification_received"` | `stringPackageFilter`: `""`, `stringExcludedPackages`: `""` (CSV or `{app_list}`), `titleMatchMode`: `TextMatchMode`, `stringTitlePattern`: `""`, `bodyMatchMode`: `TextMatchMode` (`"OTP_PRESET"`), `stringBodyPattern`: `""`, `boolIgnoreOngoing`: `true`, `boolIgnoreGroupSummary`: `true` |
 | `"notification_dismissed"` | `stringPackageFilter`: `""`, `stringExcludedPackages`: `""`, `dismissReason`: `"ANY"` \| `"USER_DISMISSED"` \| `"USER_CLICKED"` \| `"APP_CANCELLED"`, `titleMatchMode`: `TextMatchMode`, `stringTitlePattern`: `""`, `bodyMatchMode`: `TextMatchMode`, `stringBodyPattern`: `""` |
 | `"device_booted"` | `intBootDelaySeconds`: `0` |
+| `"app_package_event"` | `boolOnInstalled`: `true`, `boolOnUpdated`: `true`, `boolOnRemoved`: `false`, `packageMatchMode`: `TextMatchMode`, `stringPackageFilter`: `""` |
+| `"dnd_changed"` | `boolAnyChange`: `true`, `targetMode`: `"ANY_DND_ON"` \| `"DND_OFF"` \| `"PRIORITY_ONLY"` \| `"ALARMS_ONLY"` \| `"TOTAL_SILENCE"` |
+| `"brightness_changed"` | `boolAnyChange`: `true`, `thresholdOperator`: `"DROPS_AT_OR_BELOW"` \| `"RISES_AT_OR_ABOVE"` \| `"EQUALS"`, `intBrightnessPercent`: `50`, `stringBrightnessPercentToken`: `""` |
+| `"volume_changed"` | `listChannels`: `["MEDIA"]` (`MEDIA`, `NOTIFICATION`, `ALARM`, `RING`, `CALL`; empty = Any), `boolAnyChange`: `true`, `thresholdOperator`: `"DROPS_AT_OR_BELOW"` \| `"RISES_AT_OR_ABOVE"` \| `"EQUALS"`, `intVolumePercent`: `50`, `stringVolumePercentToken`: `""`, `ringerModeFilter`: `"ANY"` \| `"LOUD_NORMAL"` \| `"VIBRATE"` \| `"SILENT"` |
+| `"share_menu"` | `stringShareLabel`: `"Upload to Server"`, `listAcceptedTypes`: `["ANY"]` (`ANY`, `TEXT`, `IMAGE`, `VIDEO`, `AUDIO`, `ARCHIVE`, `DOCUMENT`, `FILE`) |
 
 ---
 
@@ -86,6 +91,7 @@ Every condition object **must** include `"type"` and optionally `"boolInvert": f
 | `"battery_status"` | `thresholdOperator`: `"LESS_THAN_OR_EQUAL"` \| `"GREATER_THAN_OR_EQUAL"` \| `"EQUALS"`, `intBatteryPercent`: `50`, `stringBatteryPercentToken`: `""` (e.g. `"{max_battery}"`; evaluates to `false` if `[undefined]`) |
 | `"charging_state"` | `boolRequireCharging`: `true`, `sourceFilter`: `"ANY"` \| `"AC"` \| `"USB"` \| `"WIRELESS"` \| `"DOCK"` |
 | `"app_running"` | `stringPackageName`: `""`, `checkMode`: `"FOREGROUND_NOW"` \| `"RECENT_FOREGROUND"` \| `"FOREGROUND_OR_ACTIVE_MEDIA_NOTIF"`, `intRecentWindowSeconds`: `15` |
+| `"volume_status"` | `channel`: `"MEDIA"` \| `"NOTIFICATION"` \| `"ALARM"` \| `"RING"` \| `"CALL"`, `boolCheckVolumePercent`: `true`, `thresholdOperator`: `"LESS_THAN_OR_EQUAL"` \| `"GREATER_THAN_OR_EQUAL"` \| `"EQUALS"`, `intVolumePercent`: `50`, `stringVolumePercentToken`: `""`, `ringerModeFilter`: `"ANY"` \| `"LOUD_NORMAL"` \| `"VIBRATE"` \| `"SILENT"` |
 
 ---
 
@@ -98,7 +104,8 @@ Every action object **must** include `"type"`.
 | `"play_sound"` | `stringSoundProfileId`: `""`, `audioStream`: `"ALARM"` \| `"NOTIFICATION"` \| `"MEDIA"` \| `"RING"`, `intVolumeOverridePercent`: `-1` (0..100 or -1 for unchanged), `boolVibrate`: `true`, `intMaxDurationSeconds`: `10` |
 | `"send_notification"` | `stringTitleTemplate`: `""`, `stringMessageTemplate`: `""`, `boolHighPriority`: `true`, `boolAddCopyMatchButton`: `false`, `stringTapOpenUrlOrPackage`: `""`, `stringNotificationIdKey`: `""` (set matching ID across sets to overwrite instead of stacking; supports `{tokens}`) |
 | `"set_dnd"` | `targetMode`: `"OFF_ALLOW_ALL"` \| `"PRIORITY_ONLY"` \| `"ALARMS_ONLY"` \| `"TOTAL_SILENCE"`, `boolSetRingerLoudWhenOff`: `false` |
-| `"set_brightness"` | `boolAutoBrightness`: `false`, `intBrightnessPercent`: `50` |
+| `"set_brightness"` | `boolAutoBrightness`: `false`, `intBrightnessPercent`: `50`, `stringBrightnessPercentToken`: `""` |
+| `"set_volume"` | `channel`: `"MEDIA"` \| `"NOTIFICATION"` \| `"ALARM"` \| `"RING"` \| `"CALL"`, `boolChangeChannelVolume`: `true`, `intVolumePercent`: `50`, `stringVolumePercentToken`: `""`, `ringerModeTarget`: `"ANY"` \| `"LOUD_NORMAL"` \| `"VIBRATE"` \| `"SILENT"` |
 | `"end_call"` | `longDelayBeforeEndMs`: `250` |
 | `"send_sms"` | `recipientMode`: `"TRIGGER_CALLER_OR_SENDER"` \| `"CUSTOM_NUMBER"`, `stringCustomPhoneNumber`: `""`, `stringMessageTemplate`: `""`, `intSubscriptionId`: `-1`, `intRecipientCooldownSeconds`: `60` |
 | `"send_webhook"` | `stringProfileId`: `""`, `stringCustomUrl`: `""`, `boolIsDiscordFormat`: `true`, `stringHttpMethod`: `"POST"`, `mapCustomHeaders`: `{}`, `stringBodyOrMessageTemplate`: `"{trigger_match}"`, `stringDiscordEmbedTitle`: `""`, `stringDiscordUsername`: `""` |
@@ -106,7 +113,7 @@ Every action object **must** include `"type"`.
 | `"start_app"` | `stringPackageName`: `""`, `boolClearTask`: `false` |
 | `"start_app_shortcut"` | `stringPackageName`: `""`, `stringShortcutLabel`: `""`, `stringIntentUri`: `""` |
 | `"start_app_activity"` | `systemPreset`: `"NONE_CUSTOM_COMPONENT"` \| `"APP_DETAILS_SETTINGS"` \| `"WIFI_SETTINGS"` \| `"BLUETOOTH_SETTINGS"` \| `"DND_SETTINGS"` \| `"NOTIFICATION_ACCESS_SETTINGS"` \| `"BATTERY_SAVER_SETTINGS"` \| `"TETHER_HOTSPOT_SETTINGS"` \| `"CUSTOM_URI_DEEPLINK"`, `stringTargetPackage`: `""`, `stringActivityClassName`: `""`, `stringCustomDataUri`: `""`, `mapExtras`: `{}` |
-| `"wait_delay"` | `intDelaySeconds`: `20`, `boolWaitUntilCallEndsFirst`: `false`, `intMaxCallWaitSeconds`: `120` |
+| `"wait_delay"` | `intDelaySeconds`: `20`, `stringDelaySecondsToken`: `""`, `boolWaitUntilCallEndsFirst`: `false`, `intMaxCallWaitSeconds`: `120` |
 
 ### Shared Enum Values
 - **`TextMatchMode`**: `"ANY"`, `"CONTAINS"`, `"EQUALS"`, `"WILDCARD"`, `"REGEX"`, `"OTP_PRESET"`

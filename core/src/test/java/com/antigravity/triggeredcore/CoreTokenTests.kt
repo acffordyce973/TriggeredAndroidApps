@@ -274,4 +274,31 @@ class CoreTokenTests {
 		assertEquals(7 to 30, TokenKeyHelper.resolveTimeToken("{time_day_start}", listTokens))
 		assertEquals(null, TokenKeyHelper.resolveTimeToken("{missing_time}", listTokens))
 	}
+
+	@Test
+	fun testParseTokensFromExternalJsonSupportsTypedTokensAndLegacyGeofences() {
+		val stringJson = """
+			{
+				"listUserTokens": [
+					{"stringId":"t1","stringKey":"morning","stringDisplayName":"Morning","enumType":"TIME","stringTextValue":"07:00"},
+					{"stringId":"t2","stringKey":"my_webhook","stringDisplayName":"Discord","enumType":"WEBHOOK"}
+				],
+				"listGeofences": [
+					{"stringId":"g1","stringName":"Home","doubleLatitude":51.5,"doubleLongitude":-0.1,"floatRadiusMeters":150.0}
+				]
+			}
+		""".trimIndent()
+
+		val listAll = TokenKeyHelper.parseTokensFromExternalJson(stringJson)!!
+		assertEquals(3, listAll.size)
+
+		// Filtering to Wallpaper-supported types excludes WEBHOOK
+		val listWallpaperOnly = TokenKeyHelper.parseTokensFromExternalJson(
+			stringJson,
+			setOf(TokenType.GEOFENCE, TokenType.TIME, TokenType.TEXT)
+		)!!
+		assertEquals(2, listWallpaperOnly.size)
+		assertTrue(listWallpaperOnly.any { it.stringKey == "morning" && it.enumType == TokenType.TIME })
+		assertTrue(listWallpaperOnly.any { it.stringKey == "home" && it.enumType == TokenType.GEOFENCE })
+	}
 }

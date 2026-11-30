@@ -205,6 +205,16 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 		}
 	}
 
+	/**
+	 * Imports a user-selected subset of [UserToken]s from an external Triggered app JSON backup.
+	 */
+	fun importSelectedTokens(listTokens: List<UserToken>, onResult: (Int) -> Unit) {
+		viewModelScope.launch {
+			val intCount = repository.importSelectedTokens(listTokens)
+			onResult(intCount)
+		}
+	}
+
 	fun updateSettings(transform: (AppSettings) -> AppSettings) {
 		viewModelScope.launch {
 			repository.updateAppSettings(transform)

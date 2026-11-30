@@ -1,6 +1,7 @@
 package com.antigravity.triggeredcore.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import java.util.Locale
 import java.util.UUID
 
@@ -659,5 +660,80 @@ object TokenKeyHelper {
 				}
 			}
 		}
+	}
+
+	@Serializable
+	private data class LegacyExternalGeofence(
+		val stringId: String = UUID.randomUUID().toString(),
+		val stringName: String = "",
+		val doubleLatitude: Double = 0.0,
+		val doubleLongitude: Double = 0.0,
+		val floatRadiusMeters: Float = 150f
+	)
+
+	@Serializable
+	private data class ExternalTokensEnvelope(
+		val listUserTokens: List<UserToken> = emptyList(),
+		val listGeofences: List<LegacyExternalGeofence> = emptyList()
+	)
+
+	private val jsonLenient = Json {
+		ignoreUnknownKeys = true
+		isLenient = true
+	}
+
+	/**
+	 * Parses all user tokens (plus any legacy `listGeofences` not already represented in `listUserTokens`)
+	 * from an exported Triggered Device Actions or Triggered Live Wallpaper JSON backup.
+	 *
+	 * @param stringJson Raw JSON text from an exported config file.
+	 * @param setSupportedTypes Optional filter limiting returned tokens to types supported by the host app.
+	 * @return List of parsed [UserToken]s, or `null` if the JSON could not be parsed.
+	 */
+	fun parseTokensFromExternalJson(
+		stringJson: String,
+		setSupportedTypes: Set<TokenType> = TokenType.entries.toSet()
+	): List<UserToken>? {
+		val objEnvelope = runCatching {
+			jsonLenient.decodeFromString<ExternalTokensEnvelope>(stringJson)
+		}.getOrNull() ?: return null
+
+		val listResult = mutableListOf<UserToken>()
+		val setSeenIds = mutableSetOf<String>()
+		val setSeenKeys = mutableSetOf<String>()
+
+		for (objTok in objEnvelope.listUserTokens) {
+			if (objTok.enumType !in setSupportedTypes) continue
+			val stringNormKey = normalizeTokenKey(objTok.stringKey)
+			if (stringNormKey.isBlank()) continue
+			setSeenIds.add(objTok.stringId)
+			setSeenKeys.add(stringNormKey)
+			listResult.add(objTok.copy(stringKey = stringNormKey))
+		}
+
+		if (TokenType.GEOFENCE in setSupportedTypes) {
+			for (objGeo in objEnvelope.listGeofences) {
+				if (objGeo.stringName.isBlank()) continue
+				if (objGeo.stringId in setSeenIds) continue
+				val stringKey = generateUniqueKey(objGeo.stringName, setSeenKeys)
+				setSeenIds.add(objGeo.stringId)
+				setSeenKeys.add(stringKey)
+				listResult.add(
+					UserToken(
+						stringId = objGeo.stringId,
+						stringKey = stringKey,
+						stringDisplayName = objGeo.stringName,
+						enumType = TokenType.GEOFENCE,
+						objGeofence = CoreGeofenceData(
+							doubleLatitude = objGeo.doubleLatitude,
+							doubleLongitude = objGeo.doubleLongitude,
+							floatRadiusMeters = objGeo.floatRadiusMeters
+						)
+					)
+				)
+			}
+		}
+
+		return listResult
 	}
 }

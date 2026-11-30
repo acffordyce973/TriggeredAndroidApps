@@ -59,9 +59,12 @@ import com.antigravity.triggeredactions.model.GeofenceArea
 import com.antigravity.triggeredactions.model.GeofenceTransitionMode
 import com.antigravity.triggeredactions.model.MissedCallFilter
 import com.antigravity.triggeredactions.model.NotificationDismissReason
+import com.antigravity.triggeredactions.model.RingerModeFilter
 import com.antigravity.triggeredactions.model.SetCondition
 import com.antigravity.triggeredactions.model.SetTrigger
+import com.antigravity.triggeredactions.model.ShareContentType
 import com.antigravity.triggeredactions.model.TextMatchMode
+import com.antigravity.triggeredactions.model.VolumeChannel
 import java.util.Locale
 
 
@@ -94,7 +97,12 @@ fun AddTriggerTypeDialog(
 		"Battery Level Threshold" to { SetTrigger.BatteryStatusTrigger() },
 		"Charging / Discharging (Plug / Unplug)" to { SetTrigger.ChargingStateTrigger(boolOnChargingConnected = true) },
 		"Notification Received (Regex / OTP)" to { SetTrigger.NotificationReceivedTrigger() },
-		"Notification Dismissed" to { SetTrigger.NotificationDismissedTrigger() }
+		"Notification Dismissed" to { SetTrigger.NotificationDismissedTrigger() },
+		"App Installed / Updated / Removed" to { SetTrigger.AppPackageEventTrigger() },
+		"Do Not Disturb (DnD) Changed" to { SetTrigger.DndChangedTrigger() },
+		"Screen Brightness Changed" to { SetTrigger.BrightnessChangedTrigger() },
+		"Volume / Ringer Mode Changed" to { SetTrigger.VolumeChangedTrigger() },
+		"Android Share Menu (Custom Action)" to { SetTrigger.ShareMenuTrigger() }
 	)
 
 	AlertDialog(
@@ -145,7 +153,8 @@ fun AddConditionTypeDialog(
 		"Do Not Disturb (DnD) Status" to { SetCondition.DndStatusCondition() },
 		"Battery Level" to { SetCondition.BatteryStatusCondition() },
 		"Charging / Discharging State" to { SetCondition.ChargingCondition() },
-		"App Running / Open" to { SetCondition.AppRunningCondition() }
+		"App Running / Open" to { SetCondition.AppRunningCondition() },
+		"Volume Level / Ringer Mode" to { SetCondition.VolumeStatusCondition() }
 	)
 
 	AlertDialog(
@@ -740,6 +749,204 @@ fun TriggerEditorCard(
 						modifier = Modifier.fillMaxWidth()
 					)
 				}
+
+				is SetTrigger.AppPackageEventTrigger -> {
+					Text("Trigger on:", style = MaterialTheme.typography.labelMedium)
+					FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+						FilterChip(
+							selected = objTrigger.boolOnInstalled,
+							onClick = { onUpdate(objTrigger.copy(boolOnInstalled = !objTrigger.boolOnInstalled)) },
+							label = { Text("Installed") }
+						)
+						FilterChip(
+							selected = objTrigger.boolOnUpdated,
+							onClick = { onUpdate(objTrigger.copy(boolOnUpdated = !objTrigger.boolOnUpdated)) },
+							label = { Text("Updated") }
+						)
+						FilterChip(
+							selected = objTrigger.boolOnRemoved,
+							onClick = { onUpdate(objTrigger.copy(boolOnRemoved = !objTrigger.boolOnRemoved)) },
+							label = { Text("Removed") }
+						)
+					}
+					TextMatchEditorRow(
+						stringLabel = "Package or App Name Filter (Optional)",
+						matchMode = objTrigger.packageMatchMode,
+						stringPattern = objTrigger.stringPackageFilter,
+						onChanged = { mode, pat -> onUpdate(objTrigger.copy(packageMatchMode = mode, stringPackageFilter = pat)) }
+					)
+				}
+
+				is SetTrigger.DndChangedTrigger -> {
+					Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+						FilterChip(
+							selected = objTrigger.boolAnyChange,
+							onClick = { onUpdate(objTrigger.copy(boolAnyChange = true)) },
+							label = { Text("Any DnD Change") }
+						)
+						FilterChip(
+							selected = !objTrigger.boolAnyChange,
+							onClick = { onUpdate(objTrigger.copy(boolAnyChange = false)) },
+							label = { Text("Specific State") }
+						)
+					}
+					if (!objTrigger.boolAnyChange) {
+						FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+							DndConditionMode.entries.forEach { mode ->
+								FilterChip(
+									selected = objTrigger.targetMode == mode,
+									onClick = { onUpdate(objTrigger.copy(targetMode = mode)) },
+									label = { Text(mode.name, style = MaterialTheme.typography.labelSmall) }
+								)
+							}
+						}
+					}
+				}
+
+				is SetTrigger.BrightnessChangedTrigger -> {
+					Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+						FilterChip(
+							selected = objTrigger.boolAnyChange,
+							onClick = { onUpdate(objTrigger.copy(boolAnyChange = true)) },
+							label = { Text("Any Brightness Change") }
+						)
+						FilterChip(
+							selected = !objTrigger.boolAnyChange,
+							onClick = { onUpdate(objTrigger.copy(boolAnyChange = false)) },
+							label = { Text("Threshold %") }
+						)
+					}
+					if (!objTrigger.boolAnyChange) {
+						FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+							listOf(
+								BatteryThresholdOperator.DROPS_AT_OR_BELOW,
+								BatteryThresholdOperator.RISES_AT_OR_ABOVE,
+								BatteryThresholdOperator.EQUALS
+							).forEach { op ->
+								FilterChip(
+									selected = objTrigger.thresholdOperator == op,
+									onClick = { onUpdate(objTrigger.copy(thresholdOperator = op)) },
+									label = { Text(op.name, style = MaterialTheme.typography.labelSmall) }
+								)
+							}
+						}
+						BatteryPercentWithTokenEditor(
+							stringLabel = "Brightness (%)",
+							intPercent = objTrigger.intBrightnessPercent,
+							stringTokenRef = objTrigger.stringBrightnessPercentToken,
+							listAllTokens = listAllUserTokens,
+							onPercentChanged = { intPct ->
+								onUpdate(objTrigger.copy(intBrightnessPercent = intPct, stringBrightnessPercentToken = ""))
+							},
+							onTokenChanged = { stringTok ->
+								onUpdate(objTrigger.copy(stringBrightnessPercentToken = stringTok))
+							}
+						)
+					}
+				}
+
+				is SetTrigger.VolumeChangedTrigger -> {
+					Text("Audio Channels (multi-select; none = Any):", style = MaterialTheme.typography.labelMedium)
+					FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+						VolumeChannel.entries.forEach { enumCh ->
+							val boolSelected = enumCh in objTrigger.listChannels
+							FilterChip(
+								selected = boolSelected,
+								onClick = {
+									val listNext = if (boolSelected) objTrigger.listChannels - enumCh else objTrigger.listChannels + enumCh
+									onUpdate(objTrigger.copy(listChannels = listNext))
+								},
+								label = { Text(enumCh.stringLabel, style = MaterialTheme.typography.labelSmall) }
+							)
+						}
+					}
+					Text("Ringer Mode Filter:", style = MaterialTheme.typography.labelMedium)
+					FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+						RingerModeFilter.entries.forEach { enumMode ->
+							FilterChip(
+								selected = objTrigger.ringerModeFilter == enumMode,
+								onClick = { onUpdate(objTrigger.copy(ringerModeFilter = enumMode)) },
+								label = { Text(enumMode.stringLabel, style = MaterialTheme.typography.labelSmall) }
+							)
+						}
+					}
+					Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+						FilterChip(
+							selected = objTrigger.boolAnyChange,
+							onClick = { onUpdate(objTrigger.copy(boolAnyChange = true)) },
+							label = { Text("Any Volume Change") }
+						)
+						FilterChip(
+							selected = !objTrigger.boolAnyChange,
+							onClick = { onUpdate(objTrigger.copy(boolAnyChange = false)) },
+							label = { Text("Threshold %") }
+						)
+					}
+					if (!objTrigger.boolAnyChange) {
+						FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+							listOf(
+								BatteryThresholdOperator.DROPS_AT_OR_BELOW,
+								BatteryThresholdOperator.RISES_AT_OR_ABOVE,
+								BatteryThresholdOperator.EQUALS
+							).forEach { op ->
+								FilterChip(
+									selected = objTrigger.thresholdOperator == op,
+									onClick = { onUpdate(objTrigger.copy(thresholdOperator = op)) },
+									label = { Text(op.name, style = MaterialTheme.typography.labelSmall) }
+								)
+							}
+						}
+						BatteryPercentWithTokenEditor(
+							stringLabel = "Volume (%)",
+							intPercent = objTrigger.intVolumePercent,
+							stringTokenRef = objTrigger.stringVolumePercentToken,
+							listAllTokens = listAllUserTokens,
+							onPercentChanged = { intPct ->
+								onUpdate(objTrigger.copy(intVolumePercent = intPct, stringVolumePercentToken = ""))
+							},
+							onTokenChanged = { stringTok ->
+								onUpdate(objTrigger.copy(stringVolumePercentToken = stringTok))
+							}
+						)
+					}
+				}
+
+				is SetTrigger.ShareMenuTrigger -> {
+					OutlinedTextField(
+						value = objTrigger.stringShareLabel,
+						onValueChange = { onUpdate(objTrigger.copy(stringShareLabel = it)) },
+						label = { Text("Share Menu Action Name") },
+						placeholder = { Text("e.g. Upload to Server") },
+						singleLine = true,
+						modifier = Modifier.fillMaxWidth()
+					)
+					Text("Accepted Share Content Types:", style = MaterialTheme.typography.labelMedium)
+					FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+						ShareContentType.entries.forEach { enumType ->
+							val boolSelected = enumType in objTrigger.listAcceptedTypes
+							FilterChip(
+								selected = boolSelected,
+								onClick = {
+									val listNext = when {
+										enumType == ShareContentType.ANY -> listOf(ShareContentType.ANY)
+										boolSelected -> {
+											val listRemoved = objTrigger.listAcceptedTypes - enumType
+											if (listRemoved.isEmpty()) listOf(ShareContentType.ANY) else listRemoved
+										}
+										else -> (objTrigger.listAcceptedTypes - ShareContentType.ANY) + enumType
+									}
+									onUpdate(objTrigger.copy(listAcceptedTypes = listNext))
+								},
+								label = { Text(enumType.stringLabel, style = MaterialTheme.typography.labelSmall) }
+							)
+						}
+					}
+					Text(
+						text = "Appears in Android's Share Sheet under Triggered Device Actions. Shared file paths are exposed as {trigger_source} and shared text as {trigger_text}.",
+						style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant
+					)
+				}
 			}
 		}
 	}
@@ -779,6 +986,7 @@ fun ConditionEditorCard(
 		is SetCondition.BatteryStatusCondition -> objCondition.copy(boolInvert = boolInv)
 		is SetCondition.ChargingCondition -> objCondition.copy(boolInvert = boolInv)
 		is SetCondition.AppRunningCondition -> objCondition.copy(boolInvert = boolInv)
+		is SetCondition.VolumeStatusCondition -> objCondition.copy(boolInvert = boolInv)
 	}
 
 	Card(
@@ -1231,6 +1439,68 @@ fun ConditionEditorCard(
 						)
 					}
 				}
+
+				is SetCondition.VolumeStatusCondition -> {
+					Text("Ringer Mode:", style = MaterialTheme.typography.labelMedium)
+					FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+						RingerModeFilter.entries.forEach { enumMode ->
+							FilterChip(
+								selected = objCondition.ringerModeFilter == enumMode,
+								onClick = { onUpdate(objCondition.copy(ringerModeFilter = enumMode)) },
+								label = { Text(enumMode.stringLabel, style = MaterialTheme.typography.labelSmall) }
+							)
+						}
+					}
+					Row(
+						modifier = Modifier.fillMaxWidth(),
+						verticalAlignment = Alignment.CenterVertically,
+						horizontalArrangement = Arrangement.SpaceBetween
+					) {
+						Text("Check Channel Volume %")
+						Switch(
+							checked = objCondition.boolCheckVolumePercent,
+							onCheckedChange = { onUpdate(objCondition.copy(boolCheckVolumePercent = it)) }
+						)
+					}
+					if (objCondition.boolCheckVolumePercent) {
+						FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+							VolumeChannel.entries.forEach { enumCh ->
+								FilterChip(
+									selected = objCondition.channel == enumCh,
+									onClick = { onUpdate(objCondition.copy(channel = enumCh)) },
+									label = { Text(enumCh.stringLabel, style = MaterialTheme.typography.labelSmall) }
+								)
+							}
+						}
+						FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+							listOf(
+								BatteryThresholdOperator.LESS_THAN_OR_EQUAL,
+								BatteryThresholdOperator.GREATER_THAN_OR_EQUAL,
+								BatteryThresholdOperator.EQUALS
+							).forEach { op ->
+								FilterChip(
+									selected = objCondition.thresholdOperator == op,
+									onClick = { onUpdate(objCondition.copy(thresholdOperator = op)) },
+									label = { Text(op.name, style = MaterialTheme.typography.labelSmall) }
+								)
+							}
+						}
+						BatteryPercentWithTokenEditor(
+							stringLabel = "${objCondition.channel.stringLabel} Volume (%)",
+							intPercent = objCondition.intVolumePercent,
+							stringTokenRef = objCondition.stringVolumePercentToken,
+							listAllTokens = listAllUserTokens,
+							intMinValue = 0,
+							intMaxValue = 100,
+							onPercentChanged = { intPct ->
+								onUpdate(objCondition.copy(intVolumePercent = intPct, stringVolumePercentToken = ""))
+							},
+							onTokenChanged = { stringTok ->
+								onUpdate(objCondition.copy(stringVolumePercentToken = stringTok))
+							}
+						)
+					}
+				}
 			}
 		}
 	}
@@ -1416,11 +1686,14 @@ private fun DayOfWeekChips(
  * displaying live resolution status and clear warnings when a per-device token is `[undefined]`.
  */
 @Composable
-private fun BatteryPercentWithTokenEditor(
+internal fun BatteryPercentWithTokenEditor(
 	stringLabel: String,
 	intPercent: Int,
 	stringTokenRef: String,
 	listAllTokens: List<UserToken>,
+	intMinValue: Int = 0,
+	intMaxValue: Int = 100,
+	stringUnitSuffix: String = "%",
 	onPercentChanged: (Int) -> Unit,
 	onTokenChanged: (String) -> Unit
 ) {
@@ -1443,7 +1716,7 @@ private fun BatteryPercentWithTokenEditor(
 			value = if (boolUsingToken) stringTokenRef else intPercent.toString(),
 			onValueChange = { stringVal ->
 				if (!boolUsingToken) {
-					val intPct = stringVal.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 100) ?: 50
+					val intPct = stringVal.filter { it.isDigit() }.toIntOrNull()?.coerceIn(intMinValue, intMaxValue) ?: intMinValue
 					onPercentChanged(intPct)
 				}
 			},
@@ -1459,7 +1732,7 @@ private fun BatteryPercentWithTokenEditor(
 			supportingText = if (boolUsingToken) {
 				{
 					when {
-						doubleResolved != null -> Text("Resolved on this device: ${doubleResolved.toInt()}%")
+						doubleResolved != null -> Text("Resolved on this device: ${doubleResolved.toInt()}$stringUnitSuffix")
 						objMatchedToken?.boolIsUndefined == true -> Text(
 							"Per-device token is ${TokenKeyHelper.UNDEFINED_PLACEHOLDER} — configure it in the Tokens tab.",
 							color = MaterialTheme.colorScheme.error

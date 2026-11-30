@@ -6,6 +6,7 @@ import com.antigravity.triggeredactions.notification.ActionNotificationHelper
 import com.antigravity.triggeredactions.scheduler.ActionAlarmScheduler
 import com.antigravity.triggeredactions.scheduler.ActionGeofenceScheduler
 import com.antigravity.triggeredactions.service.TriggeredMonitorService
+import com.antigravity.triggeredactions.share.ShareTargetManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +42,11 @@ class TriggeredActionsApp : Application() {
 				objConfig.listActionSets,
 				objConfig.objSettings
 			)
+			ShareTargetManager.synchronizeShareShortcuts(
+				this,
+				objConfig.listActionSets,
+				objConfig.objSettings.boolMasterEngineEnabled
+			)
 		}
 
 		objAppScope.launch {
@@ -61,6 +67,11 @@ class TriggeredActionsApp : Application() {
 				this@TriggeredActionsApp,
 				objRepo.flowActionSets.value,
 				objRepo.flowSettings.value
+			)
+			ShareTargetManager.synchronizeShareShortcuts(
+				this@TriggeredActionsApp,
+				objRepo.flowActionSets.value,
+				objRepo.flowSettings.value.boolMasterEngineEnabled
 			)
 		}
 	}

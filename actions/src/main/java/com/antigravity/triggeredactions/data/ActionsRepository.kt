@@ -586,6 +586,46 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	}
 
 	/**
+	 * Merges a user-selected list of [UserToken]s (e.g. from [com.antigravity.triggeredcore.ui.tokens.SelectiveTokenImportDialog])
+	 * into the repository, updating existing tokens with matching ID/key or appending new ones.
+	 *
+	 * @param listSelectedTokens Tokens chosen by the user to import.
+	 * @return Number of tokens imported/updated.
+	 */
+	suspend fun importSelectedTokens(listSelectedTokens: List<UserToken>): Int = withContext(Dispatchers.IO) {
+		ensureLoaded()
+		if (listSelectedTokens.isEmpty()) return@withContext 0
+
+		val objSnapshot = objMutex.withLock {
+			val listCurrent = _flowUserTokens.value.toMutableList()
+			val listProcessed = TokenKeyHelper.applyPerDeviceImport(
+				listImported = listSelectedTokens,
+				listExistingLocal = listCurrent,
+				boolSameDevice = false,
+				boolKeepExistingLocalValues = true
+			)
+			for (objTok in listProcessed) {
+				val stringNormKey = TokenKeyHelper.normalizeTokenKey(objTok.stringKey)
+				val intExisting = listCurrent.indexOfFirst {
+					it.stringId == objTok.stringId || TokenKeyHelper.normalizeTokenKey(it.stringKey) == stringNormKey
+				}
+				val objClean = objTok.copy(stringKey = stringNormKey)
+				if (intExisting >= 0) {
+					listCurrent[intExisting] = objClean.copy(stringId = listCurrent[intExisting].stringId)
+				} else {
+					listCurrent.add(objClean)
+				}
+			}
+			syncProjectedFlowsFromTokens(listCurrent)
+			val objUpdated = currentSnapshot()
+			saveConfigInternal(objUpdated)
+			objUpdated
+		}
+		notifySchedulers(objSnapshot)
+		listSelectedTokens.size
+	}
+
+	/**
 	 * Exports a single [ActionSet] as a clean, shareable JSON [ActionSetShareEnvelope].
 	 *
 	 * @param objSet Target Action Set to export.

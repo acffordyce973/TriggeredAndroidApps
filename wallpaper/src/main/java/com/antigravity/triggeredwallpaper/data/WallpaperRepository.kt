@@ -410,6 +410,51 @@ class WallpaperRepository private constructor(private val appContext: Context) {
 		}
 	}
 
+	/**
+	 * Merges a user-selected list of [UserToken]s from an external Triggered app JSON backup.
+	 *
+	 * @param listSelectedTokens Tokens chosen by the user in the selective import dialog.
+	 * @return Number of tokens imported/updated.
+	 */
+	suspend fun importSelectedTokens(listSelectedTokens: List<UserToken>): Int = withContext(Dispatchers.IO) {
+		if (listSelectedTokens.isEmpty()) return@withContext 0
+		objMutex.withLock {
+			val listCurrent = _flowUserTokens.value.toMutableList()
+			val listProcessed = TokenKeyHelper.applyPerDeviceImport(
+				listImported = listSelectedTokens,
+				listExistingLocal = listCurrent,
+				boolSameDevice = false,
+				boolKeepExistingLocalValues = true
+			)
+			for (objTok in listProcessed) {
+				val stringNormKey = TokenKeyHelper.normalizeTokenKey(objTok.stringKey)
+				val intExisting = listCurrent.indexOfFirst {
+					it.stringId == objTok.stringId || TokenKeyHelper.normalizeTokenKey(it.stringKey) == stringNormKey
+				}
+				val objClean = objTok.copy(stringKey = stringNormKey)
+				if (intExisting >= 0) {
+					listCurrent[intExisting] = objClean.copy(stringId = listCurrent[intExisting].stringId)
+				} else {
+					listCurrent.add(objClean)
+				}
+			}
+			_flowUserTokens.value = listCurrent
+			val listProjectedGeos = projectGeofencesFromTokens(listCurrent)
+			_flowGeofences.value = listProjectedGeos
+			saveConfigInternal(
+				WallpaperConfigData(
+					listFolderSets = _flowFolderSets.value,
+					listUserTokens = listCurrent,
+					listGeofences = listProjectedGeos,
+					objSettings = _flowSettings.value,
+					stringSourceDeviceId = getLocalDeviceId()
+				)
+			)
+			WallpaperGeofenceScheduler.synchronizeGeofences(appContext, listProjectedGeos, _flowFolderSets.value)
+			listSelectedTokens.size
+		}
+	}
+
 	fun clearImageCache() {
 		mapScannedImages.clear()
 		mapShuffleQueues.clear()

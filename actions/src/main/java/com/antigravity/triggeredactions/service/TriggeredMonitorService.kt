@@ -75,7 +75,11 @@ class TriggeredMonitorService : Service() {
 						objTrig is SetTrigger.ChargingStateTrigger ||
 						objTrig is SetTrigger.BatteryStatusTrigger ||
 						objTrig is SetTrigger.WifiTrigger ||
-						objTrig is SetTrigger.MobileDataTrigger
+						objTrig is SetTrigger.MobileDataTrigger ||
+						objTrig is SetTrigger.AppPackageEventTrigger ||
+						objTrig is SetTrigger.DndChangedTrigger ||
+						objTrig is SetTrigger.BrightnessChangedTrigger ||
+						objTrig is SetTrigger.VolumeChangedTrigger
 				}
 			}
 

@@ -3,6 +3,7 @@ package com.antigravity.triggeredactions.engine
 import com.antigravity.triggeredactions.model.ContactFilterMode
 import com.antigravity.triggeredactions.model.DndTargetMode
 import com.antigravity.triggeredactions.model.GeofenceArea
+import com.antigravity.triggeredactions.model.RingerModeFilter
 import com.antigravity.triggeredactions.model.SetAction
 import com.antigravity.triggeredactions.model.SetCondition
 import com.antigravity.triggeredactions.model.SetTrigger
@@ -594,6 +595,44 @@ object ContextTemplateEngine {
 				if (objTrigger.intBootDelaySeconds > 0) "Device Booted (+${objTrigger.intBootDelaySeconds}s)"
 				else "Device Booted"
 			}
+			is SetTrigger.AppPackageEventTrigger -> {
+				val listEvents = buildList {
+					if (objTrigger.boolOnInstalled) add("Installed")
+					if (objTrigger.boolOnUpdated) add("Updated")
+					if (objTrigger.boolOnRemoved) add("Removed")
+				}.joinToString("/").ifBlank { "Any" }
+				if (objTrigger.stringPackageFilter.isBlank() || objTrigger.packageMatchMode == TextMatchMode.ANY) {
+					"App $listEvents"
+				} else {
+					"App $listEvents (${objTrigger.stringPackageFilter})"
+				}
+			}
+			is SetTrigger.DndChangedTrigger -> {
+				if (objTrigger.boolAnyChange) "DnD Changed (Any)"
+				else "DnD Changed -> ${objTrigger.targetMode.name}"
+			}
+			is SetTrigger.BrightnessChangedTrigger -> {
+				if (objTrigger.boolAnyChange) "Brightness Changed (Any)"
+				else {
+					val stringTarget = objTrigger.stringBrightnessPercentToken.ifBlank { "${objTrigger.intBrightnessPercent}%" }
+					"Brightness ${objTrigger.thresholdOperator.name} $stringTarget"
+				}
+			}
+			is SetTrigger.VolumeChangedTrigger -> {
+				val stringCh = if (objTrigger.listChannels.isEmpty()) "Any"
+				else objTrigger.listChannels.joinToString("/") { it.stringLabel }
+				val stringMode = if (objTrigger.ringerModeFilter != RingerModeFilter.ANY) " • ${objTrigger.ringerModeFilter.stringLabel}" else ""
+				if (objTrigger.boolAnyChange) {
+					"Volume Changed ($stringCh)$stringMode"
+				} else {
+					val stringTarget = objTrigger.stringVolumePercentToken.ifBlank { "${objTrigger.intVolumePercent}%" }
+					"Volume ($stringCh) ${objTrigger.thresholdOperator.name} $stringTarget$stringMode"
+				}
+			}
+			is SetTrigger.ShareMenuTrigger -> {
+				val stringLabel = objTrigger.stringShareLabel.ifBlank { "Share Menu" }
+				"Share: \"$stringLabel\""
+			}
 		}
 	}
 
@@ -669,6 +708,17 @@ object ContextTemplateEngine {
 			}
 			is SetCondition.ChargingCondition -> if (objCondition.boolRequireCharging) "Charging (${objCondition.sourceFilter.name})" else "Discharging"
 			is SetCondition.AppRunningCondition -> "App Open: ${objCondition.stringPackageName.substringAfterLast('.').ifBlank { "Unset" }}"
+			is SetCondition.VolumeStatusCondition -> {
+				val listParts = mutableListOf<String>()
+				if (objCondition.boolCheckVolumePercent) {
+					val stringTarget = objCondition.stringVolumePercentToken.ifBlank { "${objCondition.intVolumePercent}%" }
+					listParts.add("${objCondition.channel.stringLabel} ${objCondition.thresholdOperator.name} $stringTarget")
+				}
+				if (objCondition.ringerModeFilter != RingerModeFilter.ANY) {
+					listParts.add("Mode: ${objCondition.ringerModeFilter.stringLabel}")
+				}
+				"Volume: ${listParts.joinToString(" • ").ifBlank { "Any" }}"
+			}
 		}
 		return "$stringPrefix$stringCore"
 	}
@@ -698,7 +748,19 @@ object ContextTemplateEngine {
 			}
 			is SetAction.SetBrightnessAction -> {
 				if (objAction.boolAutoBrightness) "Brightness: Auto"
+				else if (objAction.stringBrightnessPercentToken.isNotBlank()) "Brightness: ${objAction.stringBrightnessPercentToken}"
 				else "Brightness: ${objAction.intBrightnessPercent}%"
+			}
+			is SetAction.SetVolumeAction -> {
+				val listParts = mutableListOf<String>()
+				if (objAction.boolChangeChannelVolume) {
+					val stringTarget = objAction.stringVolumePercentToken.ifBlank { "${objAction.intVolumePercent}%" }
+					listParts.add("${objAction.channel.stringLabel} -> $stringTarget")
+				}
+				if (objAction.ringerModeTarget != RingerModeFilter.ANY) {
+					listParts.add(objAction.ringerModeTarget.stringLabel)
+				}
+				"Set Volume: ${listParts.joinToString(", ").ifBlank { "Unchanged" }}"
 			}
 			is SetAction.EndCallAction -> "End Phone Call"
 			is SetAction.SendSmsAction -> {
@@ -721,10 +783,11 @@ object ContextTemplateEngine {
 				}
 			}
 			is SetAction.WaitDelayAction -> {
+				val stringDelay = objAction.stringDelaySecondsToken.ifBlank { "${objAction.intDelaySeconds}s" }
 				if (objAction.boolWaitUntilCallEndsFirst) {
-					"Wait Call End + ${objAction.intDelaySeconds}s"
+					"Wait Call End + $stringDelay"
 				} else {
-					"Wait ${objAction.intDelaySeconds}s"
+					"Wait $stringDelay"
 				}
 			}
 		}

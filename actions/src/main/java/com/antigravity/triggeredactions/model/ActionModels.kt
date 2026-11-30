@@ -193,6 +193,44 @@ enum class SystemActivityPreset {
 	CUSTOM_URI_DEEPLINK
 }
 
+/**
+ * Android audio volume channel selectable in Volume triggers, conditions, and actions.
+ */
+@Serializable
+enum class VolumeChannel(val stringLabel: String) {
+	MEDIA("Media"),
+	NOTIFICATION("Notification"),
+	ALARM("Alarm"),
+	RING("Ring"),
+	CALL("Voice Call")
+}
+
+/**
+ * Device ringer mode state (`Loud / Normal`, `Vibrate`, `Silent`, or `Any`).
+ */
+@Serializable
+enum class RingerModeFilter(val stringLabel: String) {
+	ANY("Any Mode"),
+	LOUD_NORMAL("Loud (Normal)"),
+	VIBRATE("Vibrate Only"),
+	SILENT("Silent")
+}
+
+/**
+ * Accepted Android Share Sheet content categories for [SetTrigger.ShareMenuTrigger].
+ */
+@Serializable
+enum class ShareContentType(val stringLabel: String) {
+	ANY("Any"),
+	TEXT("Text / Links"),
+	IMAGE("Pictures / Images"),
+	VIDEO("Videos"),
+	AUDIO("Music / Audio"),
+	ARCHIVE("Archives (.zip/.rar/.7z)"),
+	DOCUMENT("Documents / PDF"),
+	FILE("Other Files")
+}
+
 
 // ---- Shared Geographic & Integration Profiles ----
 
@@ -431,6 +469,55 @@ sealed interface SetTrigger {
 		override val stringId: String = UUID.randomUUID().toString(),
 		val intBootDelaySeconds: Int = 0
 	) : SetTrigger
+
+	@Serializable
+	@SerialName("app_package_event")
+	data class AppPackageEventTrigger(
+		override val stringId: String = UUID.randomUUID().toString(),
+		val boolOnInstalled: Boolean = true,
+		val boolOnUpdated: Boolean = true,
+		val boolOnRemoved: Boolean = false,
+		val packageMatchMode: TextMatchMode = TextMatchMode.ANY,
+		val stringPackageFilter: String = ""
+	) : SetTrigger
+
+	@Serializable
+	@SerialName("dnd_changed")
+	data class DndChangedTrigger(
+		override val stringId: String = UUID.randomUUID().toString(),
+		val boolAnyChange: Boolean = true,
+		val targetMode: DndConditionMode = DndConditionMode.ANY_DND_ON
+	) : SetTrigger
+
+	@Serializable
+	@SerialName("brightness_changed")
+	data class BrightnessChangedTrigger(
+		override val stringId: String = UUID.randomUUID().toString(),
+		val boolAnyChange: Boolean = true,
+		val thresholdOperator: BatteryThresholdOperator = BatteryThresholdOperator.GREATER_THAN_OR_EQUAL,
+		val intBrightnessPercent: Int = 50,
+		val stringBrightnessPercentToken: String = ""
+	) : SetTrigger
+
+	@Serializable
+	@SerialName("volume_changed")
+	data class VolumeChangedTrigger(
+		override val stringId: String = UUID.randomUUID().toString(),
+		val listChannels: List<VolumeChannel> = listOf(VolumeChannel.MEDIA),
+		val boolAnyChange: Boolean = true,
+		val thresholdOperator: BatteryThresholdOperator = BatteryThresholdOperator.LESS_THAN_OR_EQUAL,
+		val intVolumePercent: Int = 50,
+		val stringVolumePercentToken: String = "",
+		val ringerModeFilter: RingerModeFilter = RingerModeFilter.ANY
+	) : SetTrigger
+
+	@Serializable
+	@SerialName("share_menu")
+	data class ShareMenuTrigger(
+		override val stringId: String = UUID.randomUUID().toString(),
+		val stringShareLabel: String = "Upload to Server",
+		val listAcceptedTypes: List<ShareContentType> = listOf(ShareContentType.ANY)
+	) : SetTrigger
 }
 
 
@@ -598,6 +685,19 @@ sealed interface SetCondition {
 		val intRecentWindowSeconds: Int = 15,
 		override val boolInvert: Boolean = false
 	) : SetCondition
+
+	@Serializable
+	@SerialName("volume_status")
+	data class VolumeStatusCondition(
+		override val stringId: String = UUID.randomUUID().toString(),
+		val channel: VolumeChannel = VolumeChannel.MEDIA,
+		val boolCheckVolumePercent: Boolean = true,
+		val thresholdOperator: BatteryThresholdOperator = BatteryThresholdOperator.LESS_THAN_OR_EQUAL,
+		val intVolumePercent: Int = 50,
+		val stringVolumePercentToken: String = "",
+		val ringerModeFilter: RingerModeFilter = RingerModeFilter.ANY,
+		override val boolInvert: Boolean = false
+	) : SetCondition
 }
 
 
@@ -619,6 +719,7 @@ sealed interface SetAction {
 		val stringCustomFilePath: String = "",
 		val audioStream: AudioStreamTarget = AudioStreamTarget.ALARM,
 		val intVolumeOverridePercent: Int = -1,
+		val stringVolumeOverrideToken: String = "",
 		val boolVibrate: Boolean = true,
 		val intMaxDurationSeconds: Int = 10
 	) : SetAction
@@ -648,7 +749,19 @@ sealed interface SetAction {
 	data class SetBrightnessAction(
 		override val stringId: String = UUID.randomUUID().toString(),
 		val boolAutoBrightness: Boolean = false,
-		val intBrightnessPercent: Int = 50
+		val intBrightnessPercent: Int = 50,
+		val stringBrightnessPercentToken: String = ""
+	) : SetAction
+
+	@Serializable
+	@SerialName("set_volume")
+	data class SetVolumeAction(
+		override val stringId: String = UUID.randomUUID().toString(),
+		val channel: VolumeChannel = VolumeChannel.MEDIA,
+		val boolChangeChannelVolume: Boolean = true,
+		val intVolumePercent: Int = 50,
+		val stringVolumePercentToken: String = "",
+		val ringerModeTarget: RingerModeFilter = RingerModeFilter.ANY
 	) : SetAction
 
 	@Serializable
@@ -730,6 +843,7 @@ sealed interface SetAction {
 	data class WaitDelayAction(
 		override val stringId: String = UUID.randomUUID().toString(),
 		val intDelaySeconds: Int = 20,
+		val stringDelaySecondsToken: String = "",
 		val boolWaitUntilCallEndsFirst: Boolean = false,
 		val intMaxCallWaitSeconds: Int = 120
 	) : SetAction
@@ -856,6 +970,9 @@ data class LiveDeviceState(
 	val intCallState: Int = 0,
 	val stringActiveCallNumber: String = "",
 	val intDndFilter: Int = 1,
+	val intBrightnessPercent: Int = 50,
+	val intRingerMode: Int = 2,
+	val mapChannelVolumes: Map<VolumeChannel, Int> = emptyMap(),
 	val intBatteryPercent: Int = 100,
 	val boolIsCharging: Boolean = false,
 	val chargingSource: ChargingSourceFilter = ChargingSourceFilter.ANY,

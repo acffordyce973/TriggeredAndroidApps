@@ -331,6 +331,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	}
 
 	/**
+	 * Imports a user-selected subset of [UserToken]s from an external JSON backup.
+	 */
+	fun importSelectedTokens(listTokens: List<UserToken>, onResult: (Int) -> Unit) {
+		viewModelScope.launch {
+			val intCount = objRepo.importSelectedTokens(listTokens)
+			onResult(intCount)
+		}
+	}
+
+	/**
 	 * Serializes a single [ActionSet] into shareable JSON text.
 	 *
 	 * @param objSet Target Action Set.

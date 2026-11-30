@@ -484,7 +484,7 @@ fun SettingsTab(
 						onClick = { objImportTlwGeoLauncher.launch("application/json") },
 						modifier = Modifier.fillMaxWidth()
 					) {
-						Text("Import Geofences from Triggered Wallpaper JSON")
+						Text("Import from Triggered Wallpaper JSON")
 					}
 				}
 			}

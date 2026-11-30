@@ -2,6 +2,7 @@ package com.antigravity.triggeredactions.engine
 
 import android.app.NotificationManager
 import android.location.Location
+import android.media.AudioManager
 import android.telephony.TelephonyManager
 import com.antigravity.triggeredactions.model.ActionSet
 import com.antigravity.triggeredactions.model.AppRunningCheckMode
@@ -12,6 +13,7 @@ import com.antigravity.triggeredactions.model.ContactFilterMode
 import com.antigravity.triggeredactions.model.DndConditionMode
 import com.antigravity.triggeredactions.model.GeofenceArea
 import com.antigravity.triggeredactions.model.LiveDeviceState
+import com.antigravity.triggeredactions.model.RingerModeFilter
 import com.antigravity.triggeredactions.model.SetCondition
 import com.antigravity.triggeredactions.model.TextMatchMode
 import com.antigravity.triggeredactions.model.TriggerEventContext
@@ -88,6 +90,7 @@ object ConditionEvaluator {
 			is SetCondition.BatteryStatusCondition -> evaluateBattery(objCondition, objState, listUserTokens)
 			is SetCondition.ChargingCondition -> evaluateCharging(objCondition, objState)
 			is SetCondition.AppRunningCondition -> evaluateAppRunning(objCondition, objState, listUserTokens)
+			is SetCondition.VolumeStatusCondition -> evaluateVolumeStatus(objCondition, objState, listUserTokens)
 		}
 		return if (objCondition.boolInvert) !boolRaw else boolRaw
 	}
@@ -403,5 +406,48 @@ object ConditionEvaluator {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Evaluates a [SetCondition.VolumeStatusCondition] checking channel volume percentage (with optional Number token)
+	 * and/or ringer mode (`Loud`, `Vibrate`, `Silent`).
+	 */
+	private fun evaluateVolumeStatus(
+		objCondition: SetCondition.VolumeStatusCondition,
+		objState: LiveDeviceState,
+		listUserTokens: List<UserToken> = emptyList()
+	): Boolean {
+		if (objCondition.ringerModeFilter != RingerModeFilter.ANY) {
+			val boolModeMatch = matchesRingerMode(objCondition.ringerModeFilter, objState.intRingerMode)
+			if (!boolModeMatch) return false
+		}
+		if (!objCondition.boolCheckVolumePercent) {
+			return true
+		}
+		val intCurrentPct = objState.mapChannelVolumes[objCondition.channel] ?: return false
+		val intTargetPct = if (objCondition.stringVolumePercentToken.isNotBlank()) {
+			val doubleResolved = TokenKeyHelper.resolveNumberToken(objCondition.stringVolumePercentToken, listUserTokens)
+				?: return false
+			doubleResolved.toInt().coerceIn(0, 100)
+		} else {
+			objCondition.intVolumePercent.coerceIn(0, 100)
+		}
+		return when (objCondition.thresholdOperator) {
+			BatteryThresholdOperator.DROPS_AT_OR_BELOW,
+			BatteryThresholdOperator.LESS_THAN_OR_EQUAL -> intCurrentPct <= intTargetPct
+			BatteryThresholdOperator.RISES_AT_OR_ABOVE,
+			BatteryThresholdOperator.GREATER_THAN_OR_EQUAL -> intCurrentPct >= intTargetPct
+			BatteryThresholdOperator.EQUALS -> intCurrentPct == intTargetPct
+		}
+	}
+
+	/**
+	 * Checks whether an Android `AudioManager.RINGER_MODE_*` constant matches a [RingerModeFilter].
+	 */
+	fun matchesRingerMode(enumFilter: RingerModeFilter, intRingerMode: Int): Boolean = when (enumFilter) {
+		RingerModeFilter.ANY -> true
+		RingerModeFilter.LOUD_NORMAL -> intRingerMode == AudioManager.RINGER_MODE_NORMAL
+		RingerModeFilter.VIBRATE -> intRingerMode == AudioManager.RINGER_MODE_VIBRATE
+		RingerModeFilter.SILENT -> intRingerMode == AudioManager.RINGER_MODE_SILENT
 	}
 }
