@@ -920,8 +920,8 @@ data class ActionSetShareEnvelope(
  */
 @Serializable
 data class TriggerEventContext(
-	val stringTriggerType: String = "Manual Test",
-	val stringTriggerSummary: String = "Manual Run",
+	val stringTriggerType: String = "",
+	val stringTriggerSummary: String = "",
 	val stringTriggerOption: String = "",
 	val stringTriggerFilter: String = "",
 	val stringTriggerTitle: String = "",

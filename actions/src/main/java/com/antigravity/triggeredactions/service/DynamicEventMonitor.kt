@@ -310,16 +310,37 @@ object DynamicEventMonitor {
 	}
 
 	private fun handleConnectivityEvaluation(objAppCtx: Context, objIncomingCaps: NetworkCapabilities?) {
+		// Fast-path: check transport changes directly from NetworkCapabilities to avoid running heavy
+		// DeviceStateCollector.refreshDeviceState() on frequent Wi-Fi RSSI / bandwidth ticks.
+		val objConnMgr = objAppCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+		val objCaps = objIncomingCaps ?: objConnMgr?.getNetworkCapabilities(objConnMgr.activeNetwork)
+		val boolWifiNow = objCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+		val boolCellNow = objCaps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+		val boolRoamingNow = objCaps != null && !objCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
+		val stringCallbackSsid = if (boolWifiNow) {
+			(objCaps?.transportInfo as? WifiInfo)?.ssid?.let { DeviceStateCollector.cleanWifiSsid(it) }.orEmpty()
+		} else {
+			""
+		}
+
+		val boolWifiChanged = boolLastWifiConnected != null && (
+			boolLastWifiConnected != boolWifiNow ||
+				(boolWifiNow && stringCallbackSsid.isNotBlank() && stringCallbackSsid != stringLastWifiSsid)
+			)
+		val boolCellChanged = boolLastCellularConnected != null && boolLastCellularConnected != boolCellNow
+
+		if (!boolWifiChanged && !boolCellChanged) {
+			boolLastWifiConnected = boolWifiNow
+			if (boolWifiNow && stringCallbackSsid.isNotBlank()) stringLastWifiSsid = stringCallbackSsid
+			if (!boolWifiNow) stringLastWifiSsid = ""
+			boolLastCellularConnected = boolCellNow
+			return
+		}
+
 		val objState = DeviceStateCollector.refreshDeviceState(objAppCtx)
-		val stringCallbackSsid = (objIncomingCaps?.transportInfo as? WifiInfo)?.ssid
-			?.let { DeviceStateCollector.cleanWifiSsid(it) }
-			.orEmpty()
 		val stringEffectiveSsid = stringCallbackSsid.ifBlank { objState.stringWifiSsid }
 
-		val boolWifiNow = objState.boolWifiConnected
-		if (boolLastWifiConnected != null && (boolLastWifiConnected != boolWifiNow ||
-				(boolWifiNow && stringEffectiveSsid.isNotBlank() && stringEffectiveSsid != stringLastWifiSsid))
-		) {
+		if (boolWifiChanged) {
 			boolLastWifiConnected = boolWifiNow
 			stringLastWifiSsid = if (boolWifiNow) stringEffectiveSsid else ""
 			objScope.launch {
@@ -330,11 +351,10 @@ object DynamicEventMonitor {
 			stringLastWifiSsid = if (boolWifiNow) stringEffectiveSsid else ""
 		}
 
-		val boolCellNow = objState.boolMobileDataConnected
-		if (boolLastCellularConnected != null && boolLastCellularConnected != boolCellNow) {
+		if (boolCellChanged) {
 			boolLastCellularConnected = boolCellNow
 			objScope.launch {
-				TriggerDispatcher.onMobileDataChanged(objAppCtx, boolCellNow, objState.boolIsRoaming)
+				TriggerDispatcher.onMobileDataChanged(objAppCtx, boolCellNow, boolRoamingNow)
 			}
 		} else {
 			boolLastCellularConnected = boolCellNow

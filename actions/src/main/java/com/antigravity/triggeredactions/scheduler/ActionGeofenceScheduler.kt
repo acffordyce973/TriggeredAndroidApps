@@ -25,6 +25,10 @@ object ActionGeofenceScheduler {
 
 	private const val TAG = "ActionGeofenceScheduler"
 	private const val INT_REQUEST_CODE_GEOFENCE = 6060
+	private const val INT_GEOFENCE_RESPONSIVENESS_MS = 60_000
+
+	@Volatile
+	private var stringLastRegisteredSignature: String = ""
 
 	private fun getGeofencePendingIntent(objContext: Context): PendingIntent {
 		val intentGeo = Intent(objContext, GeofenceBroadcastReceiver::class.java).apply {
@@ -91,6 +95,14 @@ object ActionGeofenceScheduler {
 			return
 		}
 
+		// Skip redundant remove/re-add calls when the active geofence set has not changed
+		val stringNewSignature = listActiveAreas
+			.sortedBy { it.stringId }
+			.joinToString("|") { "${it.stringId}:${it.doubleLatitude}:${it.doubleLongitude}:${it.floatRadiusMeters}" }
+		if (stringNewSignature == stringLastRegisteredSignature) {
+			return
+		}
+
 		try {
 			val objClient = LocationServices.getGeofencingClient(objContext)
 			val objPendingIntent = getGeofencePendingIntent(objContext)
@@ -103,26 +115,34 @@ object ActionGeofenceScheduler {
 						objGeo.doubleLongitude,
 						objGeo.floatRadiusMeters.coerceAtLeast(50f)
 					)
+					.setNotificationResponsiveness(INT_GEOFENCE_RESPONSIVENESS_MS)
 					.setExpirationDuration(Geofence.NEVER_EXPIRE)
 					.setTransitionTypes(Geofence.GEOFENCE_TRANSITION_ENTER or Geofence.GEOFENCE_TRANSITION_EXIT)
 					.build()
 			}
 
+			// Use initialTrigger = 0 so Play Services only fires on actual physical boundary crossings
+			// (prevents synthetic EXIT storms for every distant geofence whenever geofences are synced)
 			val objRequest = GeofencingRequest.Builder()
-				.setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER or GeofencingRequest.INITIAL_TRIGGER_EXIT)
+				.setInitialTrigger(0)
 				.addGeofences(listPlayGeofences)
 				.build()
 
 			objClient.removeGeofences(objPendingIntent).addOnCompleteListener {
 				try {
 					objClient.addGeofences(objRequest, objPendingIntent)
+						.addOnSuccessListener {
+							stringLastRegisteredSignature = stringNewSignature
+						}
 						.addOnFailureListener { objErr ->
+							stringLastRegisteredSignature = ""
 							Log.e(
 								TAG,
 								"[ActionGeofenceScheduler] Failed registering geofences - ${objErr.javaClass.simpleName}: ${objErr.message}"
 							)
 						}
 				} catch (objException: SecurityException) {
+					stringLastRegisteredSignature = ""
 					Log.e(
 						TAG,
 						"[ActionGeofenceScheduler] SecurityException registering geofences - ${objException.javaClass.simpleName}: ${objException.message}"
@@ -143,6 +163,7 @@ object ActionGeofenceScheduler {
 	 * @param objContext Android context.
 	 */
 	fun removeAllGeofences(objContext: Context) {
+		stringLastRegisteredSignature = ""
 		try {
 			val objClient = LocationServices.getGeofencingClient(objContext)
 			objClient.removeGeofences(getGeofencePendingIntent(objContext))

@@ -125,8 +125,9 @@ object TriggerDispatcher {
 			if (listSets.isEmpty()) return
 
 			val listGeofences = objRepo.flowGeofences.value
-			val objState = DeviceStateCollector.refreshDeviceState(objContext)
-			val objEnrichedBase = enrichWithDeviceState(objBaseEvent, objState, listGeofences)
+			val listUserTokens = objRepo.flowUserTokens.value
+			var objLazyState: LiveDeviceState? = null
+			var objLazyEnrichedBase: TriggerEventContext? = null
 
 			val longNow = System.currentTimeMillis()
 			for (objSet in listSets) {
@@ -139,29 +140,45 @@ object TriggerDispatcher {
 
 				var objMatchedContext: TriggerEventContext? = null
 				for (objTrigger in objSet.listTriggers) {
-					val objCandidate = triggerMatcher(objTrigger, objEnrichedBase)
+					val objCandidate = triggerMatcher(objTrigger, objLazyEnrichedBase ?: objBaseEvent)
 					if (objCandidate != null) {
-						val stringGeoResolved = if (objCandidate.stringGeofenceId.isNotBlank() && objCandidate.stringGeofenceName.isBlank()) {
-							listGeofences.find { it.stringId == objCandidate.stringGeofenceId }?.stringName.orEmpty()
+						val objState = objLazyState ?: DeviceStateCollector.refreshDeviceState(objContext).also { objLazyState = it }
+						val objEnriched = if (objLazyEnrichedBase == null) {
+							enrichWithDeviceState(objCandidate, objState, listGeofences).also {
+								objLazyEnrichedBase = enrichWithDeviceState(objBaseEvent, objState, listGeofences)
+							}
 						} else {
-							objCandidate.stringGeofenceName
+							objCandidate
+						}
+						val stringGeoResolved = if (objEnriched.stringGeofenceId.isNotBlank() && objEnriched.stringGeofenceName.isBlank()) {
+							listGeofences.find { it.stringId == objEnriched.stringGeofenceId }?.stringName.orEmpty()
+						} else {
+							objEnriched.stringGeofenceName
 						}
 						val stringResolvedOption = if (objTrigger is SetTrigger.GeofenceTrigger && stringGeoResolved.isNotBlank()) {
 							stringGeoResolved
 						} else {
-							objCandidate.stringTriggerOption
+							objEnriched.stringTriggerOption
 						}
 						val stringResolvedTitle = if (objTrigger is SetTrigger.GeofenceTrigger && stringGeoResolved.isNotBlank()) {
 							stringGeoResolved
 						} else {
-							objCandidate.stringTriggerTitle
+							objEnriched.stringTriggerTitle
 						}
-						objMatchedContext = objCandidate.copy(
+						val stringGeoSummary = if (objTrigger is SetTrigger.GeofenceTrigger && stringGeoResolved.isNotBlank()) {
+							val stringDir = objEnriched.stringTriggerFilter.ifBlank { objTrigger.transitionMode.name }
+							"$stringDir $stringGeoResolved"
+						} else {
+							""
+						}
+						objMatchedContext = objEnriched.copy(
 							stringGeofenceName = stringGeoResolved,
 							stringTriggerOption = stringResolvedOption,
 							stringTriggerTitle = stringResolvedTitle,
-							stringTriggerSummary = objCandidate.stringTriggerSummary.ifBlank {
-								ContextTemplateEngine.getTriggerSummary(objTrigger, listGeofences)
+							stringTriggerSummary = objEnriched.stringTriggerSummary.ifBlank {
+								stringGeoSummary.ifBlank {
+									ContextTemplateEngine.getTriggerSummary(objTrigger, listGeofences, listUserTokens)
+								}
 							}
 						)
 						break
@@ -170,13 +187,14 @@ object TriggerDispatcher {
 
 				if (objMatchedContext == null) continue
 
+				val objState = objLazyState ?: DeviceStateCollector.refreshDeviceState(objContext).also { objLazyState = it }
 				val boolConditionsMet = ConditionEvaluator.evaluateSetConditions(
 					objSet = objSet,
 					objState = objState,
 					listGeofences = listGeofences,
 					objEventContext = objMatchedContext,
 					boolIgnoreUnsupported = objSettings.boolIgnoreUnsupportedConditions,
-					listUserTokens = objRepo.flowUserTokens.value
+					listUserTokens = listUserTokens
 				)
 
 				if (boolConditionsMet) {

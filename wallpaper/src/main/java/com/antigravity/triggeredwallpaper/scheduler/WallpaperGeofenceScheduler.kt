@@ -20,6 +20,10 @@ object WallpaperGeofenceScheduler {
 
 	private const val TAG = "WallpaperGeofenceScheduler"
 	private const val REQUEST_CODE_GEOFENCE = 5050
+	private const val INT_GEOFENCE_RESPONSIVENESS_MS = 60_000
+
+	@Volatile
+	private var stringLastRegisteredSignature: String = ""
 
 	private fun getGeofencePendingIntent(context: Context): PendingIntent {
 		val intentGeofence = Intent(context, WallpaperGeofenceReceiver::class.java).apply {
@@ -88,6 +92,13 @@ object WallpaperGeofenceScheduler {
 			return
 		}
 
+		val stringNewSignature = listActiveGeofences
+			.sortedBy { it.stringId }
+			.joinToString("|") { "${it.stringId}:${it.doubleLatitude}:${it.doubleLongitude}:${it.floatRadiusMeters}" }
+		if (stringNewSignature == stringLastRegisteredSignature) {
+			return
+		}
+
 		try {
 			val geofencingClient = LocationServices.getGeofencingClient(context)
 			val pendingIntent = getGeofencePendingIntent(context)
@@ -100,13 +111,14 @@ object WallpaperGeofenceScheduler {
 						objGeo.doubleLongitude,
 						objGeo.floatRadiusMeters.coerceAtLeast(50f)
 					)
+					.setNotificationResponsiveness(INT_GEOFENCE_RESPONSIVENESS_MS)
 					.setExpirationDuration(Geofence.NEVER_EXPIRE)
 					.setTransitionTypes(Geofence.GEOFENCE_TRANSITION_ENTER or Geofence.GEOFENCE_TRANSITION_EXIT)
 					.build()
 			}
 
 			val request = GeofencingRequest.Builder()
-				.setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER or GeofencingRequest.INITIAL_TRIGGER_EXIT)
+				.setInitialTrigger(GeofencingRequest.INITIAL_TRIGGER_ENTER)
 				.addGeofences(listPlayGeofences)
 				.build()
 
@@ -114,12 +126,15 @@ object WallpaperGeofenceScheduler {
 				try {
 					geofencingClient.addGeofences(request, pendingIntent)
 						.addOnSuccessListener {
+							stringLastRegisteredSignature = stringNewSignature
 							Log.i(TAG, "Successfully registered ${listPlayGeofences.size} active geofence(s) with LocationServices")
 						}
 						.addOnFailureListener { e ->
+							stringLastRegisteredSignature = ""
 							Log.w(TAG, "Failed to register geofences with LocationServices: ${e.message}")
 						}
 				} catch (e: SecurityException) {
+					stringLastRegisteredSignature = ""
 					Log.w(TAG, "SecurityException registering geofences: ${e.message}")
 				}
 			}
@@ -135,6 +150,7 @@ object WallpaperGeofenceScheduler {
 	 * :type context: Context
 	 */
 	fun removeAllGeofences(context: Context) {
+		stringLastRegisteredSignature = ""
 		try {
 			val geofencingClient = LocationServices.getGeofencingClient(context)
 			val pendingIntent = getGeofencePendingIntent(context)
