@@ -266,6 +266,12 @@ object ShareXClient {
 			return stringRawResponse
 		}
 
+		// Handle legacy bare JSON paths (e.g. "url" or "data.link") without {json:...} wrapper
+		if (!stringTpl.contains('{') && !stringTpl.contains('$') && !stringTpl.startsWith("http", ignoreCase = true)) {
+			val stringExtracted = extractJsonPath(stringRawResponse, stringTpl)
+			return stringExtracted.ifBlank { stringRawResponse }
+		}
+
 		var stringWorking = stringTpl
 			.replace("{response}", stringRawResponse, ignoreCase = true)
 			.replace("\$response\$", stringRawResponse, ignoreCase = true)

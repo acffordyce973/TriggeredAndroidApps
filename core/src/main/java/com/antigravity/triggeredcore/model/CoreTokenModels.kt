@@ -138,7 +138,7 @@ data class CoreShareXData(
 	val stringFileFormName: String = "file",
 	val mapHeaders: Map<String, String> = emptyMap(),
 	val mapArguments: Map<String, String> = emptyMap(),
-	val stringResponseUrlPath: String = "url"
+	val stringResponseUrlPath: String = "{response}"
 )
 
 

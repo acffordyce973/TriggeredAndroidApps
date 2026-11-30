@@ -702,7 +702,7 @@ fun UserTokenEditDialog(
 		mutableStateOf(objInitialToken?.objShareX?.stringFileFormName ?: "file")
 	}
 	var stringShareXResponsePath by remember {
-		mutableStateOf(objInitialToken?.objShareX?.stringResponseUrlPath ?: "url")
+		mutableStateOf(objInitialToken?.objShareX?.stringResponseUrlPath ?: "{response}")
 	}
 	var mapShareXHeaders by remember {
 		mutableStateOf(objInitialToken?.objShareX?.mapHeaders ?: emptyMap())
@@ -1371,8 +1371,8 @@ fun UserTokenEditDialog(
 							PlaceholderHintTextField(
 								stringValue = stringShareXResponsePath,
 								onValueChange = { stringShareXResponsePath = it },
-								stringLabel = "Response URL JSON Path",
-								stringExamplePlaceholder = "url",
+								stringLabel = "Response URL Template",
+								stringExamplePlaceholder = "{response} or {json:url}",
 								modifier = Modifier.weight(1f)
 							)
 						}
@@ -1634,7 +1634,7 @@ fun UserTokenEditDialog(
 								stringFileFormName = stringShareXFormName.trim().ifBlank { "file" },
 								mapHeaders = mapShareXHeaders,
 								mapArguments = mapShareXArgs,
-								stringResponseUrlPath = stringShareXResponsePath.trim().ifBlank { "url" }
+								stringResponseUrlPath = stringShareXResponsePath.trim().ifBlank { "{response}" }
 							)
 						} else null,
 						enumListItemKind = if (enumType == TokenType.LIST) enumListKind else CoreListItemKind.TEXT,
@@ -1894,8 +1894,8 @@ private fun parseCoreSxcuJson(stringRaw: String): CoreShareXData? {
 		val stringMethodRaw = objRoot["RequestMethod"]?.jsonPrimitive?.contentOrNull?.uppercase() ?: "POST"
 		val enumMethod = if (stringMethodRaw == "PUT") CoreShareXHttpMethod.PUT else CoreShareXHttpMethod.POST
 		val stringFileForm = objRoot["FileFormName"]?.jsonPrimitive?.contentOrNull?.ifBlank { "file" } ?: "file"
-		val stringRawUrl = objRoot["URL"]?.jsonPrimitive?.contentOrNull ?: ""
-		val stringJsonPath = Regex("\\\$json:([^$]+)\\\$").find(stringRawUrl)?.groupValues?.getOrNull(1) ?: "url"
+		val stringRawUrl = objRoot["URL"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+		val stringUrlTemplate = stringRawUrl.ifBlank { "{response}" }
 
 		val mapHeaders = (objRoot["Headers"] as? JsonObject)
 			?.mapNotNull { (k, v) -> v.jsonPrimitive.contentOrNull?.let { k to it } }
@@ -1912,7 +1912,7 @@ private fun parseCoreSxcuJson(stringRaw: String): CoreShareXData? {
 			stringFileFormName = stringFileForm,
 			mapHeaders = mapHeaders,
 			mapArguments = mapArgs,
-			stringResponseUrlPath = stringJsonPath
+			stringResponseUrlPath = stringUrlTemplate
 		)
 	}.getOrNull()
 }

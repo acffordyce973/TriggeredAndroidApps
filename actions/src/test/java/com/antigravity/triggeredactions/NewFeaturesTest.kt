@@ -13,6 +13,7 @@ import com.antigravity.triggeredactions.model.SetTrigger
 import com.antigravity.triggeredactions.model.ShareContentType
 import com.antigravity.triggeredactions.model.TriggerEventContext
 import com.antigravity.triggeredactions.model.VolumeChannel
+import com.antigravity.triggeredactions.network.ShareXClient
 import com.antigravity.triggeredactions.notification.ActionNotificationHelper
 import com.antigravity.triggeredactions.scheduler.ActionAlarmScheduler
 import com.antigravity.triggeredactions.share.ShareTargetManager
@@ -269,5 +270,16 @@ class NewFeaturesTest {
 		assertTrue(ShareTargetManager.matchesShareContentType("text/plain", "", listOf(ShareContentType.TEXT)))
 		assertTrue(ShareTargetManager.matchesShareContentType("application/pdf", "doc.pdf", listOf(ShareContentType.DOCUMENT)))
 		assertTrue(ShareTargetManager.matchesShareContentType("video/mp4", "clip.mp4", listOf(ShareContentType.ANY)))
+	}
+
+	@Test
+	fun testShareXResponseTemplatePreservesPlainTextAndLegacyBareJsonPath() {
+		val stringPlainUrl = "https://acf.me.uk/Projects/Shared/?view=abc123"
+		assertEquals(stringPlainUrl, ShareXClient.resolveResponseTemplate("{response}", stringPlainUrl))
+		// Legacy bare "url" falls back to raw response for plain-text endpoints like WebServer/Shared
+		assertEquals(stringPlainUrl, ShareXClient.resolveResponseTemplate("url", stringPlainUrl))
+		// Legacy bare "url" still extracts JSON field when server returns JSON
+		assertEquals(stringPlainUrl, ShareXClient.resolveResponseTemplate("url", """{"url":"$stringPlainUrl"}"""))
+		assertEquals(stringPlainUrl, ShareXClient.resolveResponseTemplate("{json:data.link}", """{"data":{"link":"$stringPlainUrl"}}"""))
 	}
 }
