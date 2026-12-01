@@ -3,6 +3,7 @@ package com.antigravity.triggeredactions.engine
 import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioManager
+import android.provider.Settings
 import android.util.Log
 import com.antigravity.triggeredactions.data.ActionsRepository
 import com.antigravity.triggeredactions.model.ActionSet
@@ -830,15 +831,34 @@ object TriggerDispatcher {
 	}
 
 	/**
-	 * Dispatches Device Booted / Rebooted triggers (`ACTION_BOOT_COMPLETED`).
+	 * Dispatches Device Booted / Rebooted triggers (`ACTION_BOOT_COMPLETED` or first app startup after a new OS boot),
+	 * deduplicated via `Settings.Global.BOOT_COUNT` so it fires reliably once per boot even if the device is unlocked
+	 * long after boot or an OEM delays `ACTION_BOOT_COMPLETED`.
 	 */
 	suspend fun onDeviceBooted(objContext: Context) {
-		val objRepo = ActionsRepository.getInstance(objContext)
+		val objAppCtx = objContext.applicationContext
+		val objPrefs = objAppCtx.getSharedPreferences("triggered_actions_boot_prefs", Context.MODE_PRIVATE)
+		val intCurrentBootCount = runCatching {
+			Settings.Global.getInt(objAppCtx.contentResolver, Settings.Global.BOOT_COUNT, -1)
+		}.getOrDefault(-1)
+
+		synchronized(this) {
+			if (intCurrentBootCount >= 0) {
+				val intLastDispatchedBoot = objPrefs.getInt("last_dispatched_boot_count", -1)
+				if (intLastDispatchedBoot == intCurrentBootCount) {
+					return
+				}
+				objPrefs.edit().putInt("last_dispatched_boot_count", intCurrentBootCount).apply()
+			}
+		}
+
+		val objRepo = ActionsRepository.getInstance(objAppCtx)
 		objRepo.ensureLoaded()
 		if (!objRepo.flowSettings.value.boolMasterEngineEnabled) return
 
 		val listGeofences = objRepo.flowGeofences.value
-		val objState = DeviceStateCollector.refreshDeviceState(objContext)
+		val listUserTokens = objRepo.flowUserTokens.value
+		val objState = DeviceStateCollector.refreshDeviceState(objAppCtx)
 
 		for (objSet in objRepo.flowActionSets.value.filter { it.boolIsEnabled }) {
 			val objBootTrigger = objSet.listTriggers.filterIsInstance<SetTrigger.DeviceBootedTrigger>().firstOrNull()
@@ -853,11 +873,12 @@ object TriggerDispatcher {
 				listGeofences
 			)
 			if (ConditionEvaluator.evaluateSetConditions(
-					objSet,
-					objState,
-					listGeofences,
-					objCtx,
-					objRepo.flowSettings.value.boolIgnoreUnsupportedConditions
+					objSet = objSet,
+					objState = objState,
+					listGeofences = listGeofences,
+					objEventContext = objCtx,
+					boolIgnoreUnsupported = objRepo.flowSettings.value.boolIgnoreUnsupportedConditions,
+					listUserTokens = listUserTokens
 				)
 			) {
 				val objEffectiveSet = if (objBootTrigger.intBootDelaySeconds > 0) {
@@ -871,7 +892,7 @@ object TriggerDispatcher {
 				} else {
 					objSet
 				}
-				TriggeredExecutionService.enqueueActionSet(objContext, objEffectiveSet, objCtx)
+				TriggeredExecutionService.enqueueActionSet(objAppCtx, objEffectiveSet, objCtx)
 			}
 		}
 	}

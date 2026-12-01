@@ -229,9 +229,12 @@ class TriggeredExecutionService : Service() {
 		private const val EXTRA_CONTEXT_JSON = "extra_context_json"
 		private const val EXTRA_RESUME_TOKEN = "extra_resume_token"
 		private val objCheckpointLock = Any()
+		private val objFallbackScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 		/**
 		 * Starts [TriggeredExecutionService] to execute [objSet] with [objEventContext].
+		 * Falls back to direct coroutine execution if Android blocks background `startForegroundService`
+		 * (e.g. `ForegroundServiceStartNotAllowedException` during boot or alarm delivery).
 		 *
 		 * @param objContext Android context.
 		 * @param objSet Matched [ActionSet].
@@ -242,39 +245,118 @@ class TriggeredExecutionService : Service() {
 			objSet: ActionSet,
 			objEventContext: TriggerEventContext
 		) {
+			val objAppCtx = objContext.applicationContext
 			try {
-				val intentExec = Intent(objContext, TriggeredExecutionService::class.java).apply {
+				val intentExec = Intent(objAppCtx, TriggeredExecutionService::class.java).apply {
 					putExtra(EXTRA_COMMAND, COMMAND_ENQUEUE_SET)
 					putExtra(EXTRA_SET_JSON, ActionsRepository.jsonSerializer.encodeToString(objSet))
 					putExtra(EXTRA_CONTEXT_JSON, ActionsRepository.jsonSerializer.encodeToString(objEventContext))
 				}
-				objContext.startForegroundService(intentExec)
+				objAppCtx.startForegroundService(intentExec)
 			} catch (objException: Exception) {
-				Log.e(
+				Log.w(
 					TAG,
-					"[TriggeredExecutionService] Error starting execution service for ${objSet.stringName} - ${objException.javaClass.simpleName}: ${objException.message}"
+					"[TriggeredExecutionService] startForegroundService blocked for ${objSet.stringName} - ${objException.javaClass.simpleName}: ${objException.message}; using direct fallback"
 				)
+				executeSequenceDirectlyFallback(objAppCtx, objSet, 0, objEventContext, emptyList())
 			}
 		}
 
 		/**
 		 * Resumes a previously suspended long-wait sequence upon exact alarm wakeup.
+		 * Falls back to direct coroutine execution if `startForegroundService` is restricted.
 		 *
 		 * @param objContext Android context.
 		 * @param stringToken Checkpoint token.
 		 */
 		fun resumeSuspendedWait(objContext: Context, stringToken: String) {
+			val objAppCtx = objContext.applicationContext
 			try {
-				val intentResume = Intent(objContext, TriggeredExecutionService::class.java).apply {
+				val intentResume = Intent(objAppCtx, TriggeredExecutionService::class.java).apply {
 					putExtra(EXTRA_COMMAND, COMMAND_RESUME_WAIT)
 					putExtra(EXTRA_RESUME_TOKEN, stringToken)
 				}
-				objContext.startForegroundService(intentResume)
+				objAppCtx.startForegroundService(intentResume)
 			} catch (objException: Exception) {
-				Log.e(
+				Log.w(
 					TAG,
-					"[TriggeredExecutionService] Error resuming suspended wait $stringToken - ${objException.javaClass.simpleName}: ${objException.message}"
+					"[TriggeredExecutionService] startForegroundService blocked resuming wait $stringToken - ${objException.javaClass.simpleName}: ${objException.message}; using direct fallback"
 				)
+				val objSuspended = popSuspendedCheckpoint(objAppCtx, stringToken) ?: return
+				executeSequenceDirectlyFallback(
+					objAppCtx,
+					objSuspended.objActionSet,
+					objSuspended.intNextActionIndex,
+					objSuspended.objEventContext,
+					objSuspended.listCompletedStepLogs
+				)
+			}
+		}
+
+		private fun executeSequenceDirectlyFallback(
+			objAppCtx: Context,
+			objSet: ActionSet,
+			intStartIndex: Int,
+			objInitialCtx: TriggerEventContext,
+			listPriorLogs: List<String>
+		) {
+			objFallbackScope.launch {
+				val listStepLogs = listPriorLogs.toMutableList()
+				var objRunningCtx = objInitialCtx
+				var boolAllOk = true
+				var boolSuspendedToAlarm = false
+				try {
+					for (intIdx in intStartIndex until objSet.listActions.size) {
+						val objAction = objSet.listActions[intIdx]
+						if (objAction is SetAction.WaitDelayAction && objAction.intDelaySeconds > 45) {
+							if (objAction.boolWaitUntilCallEndsFirst) {
+								ActionExecutor.waitForPhoneCallIdle(objAppCtx, objAction.intMaxCallWaitSeconds)
+							}
+							listStepLogs.add("Scheduled wakeful wait (${objAction.intDelaySeconds}s)")
+							scheduleAlarmContinuation(
+								objContext = objAppCtx,
+								objSet = objSet,
+								intNextIndex = intIdx + 1,
+								intDelaySeconds = objAction.intDelaySeconds,
+								objCtx = objRunningCtx,
+								listLogs = listStepLogs
+							)
+							boolSuspendedToAlarm = true
+							break
+						}
+						val objOutcome = ActionExecutor.executeSingleAction(
+							objContext = objAppCtx,
+							objAction = objAction,
+							objEventContext = objRunningCtx,
+							stringSetId = objSet.stringId,
+							stringSetName = objSet.stringName,
+							stringSetDescription = objSet.stringDescription
+						)
+						objRunningCtx = objOutcome.objUpdatedContext
+						listStepLogs.add(objOutcome.stringStepSummary)
+						if (!objOutcome.boolSuccess) boolAllOk = false
+					}
+
+					if (!boolSuspendedToAlarm) {
+						val objRepo = ActionsRepository.getInstance(objAppCtx)
+						objRepo.ensureLoaded()
+						ExecutionLogStore.getInstance(objAppCtx).appendLogEntry(
+							ExecutionLogEntry(
+								stringSetId = objSet.stringId,
+								stringSetName = objSet.stringName,
+								stringTriggerSummary = objInitialCtx.stringTriggerSummary,
+								boolSuccess = boolAllOk,
+								listStepLogs = listStepLogs
+							),
+							intMaxEntries = objRepo.flowSettings.value.intMaxLogEntries
+						)
+					}
+				} catch (objException: Exception) {
+					Log.e(
+						TAG,
+						"[TriggeredExecutionService] Fallback execution failed for ${objSet.stringName} - ${objException.javaClass.simpleName}: ${objException.message}"
+					)
+				}
 			}
 		}
 

@@ -25,8 +25,8 @@ android {
 		applicationId = "com.antigravity.triggeredactions"
 		minSdk = 29
 		targetSdk = 34
-		versionCode = 192
-		versionName = "1.9.2"
+		versionCode = 193
+		versionName = "1.9.3"
 	}
 
 	signingConfigs {

@@ -231,6 +231,16 @@ enum class ShareContentType(val stringLabel: String) {
 	FILE("Other Files")
 }
 
+/**
+ * Payload mode for [SetAction.ShareXUploadAction].
+ */
+@Serializable
+enum class ShareXUploadMode(val stringLabel: String) {
+	AUTO_DETECT("Auto (File or Text)"),
+	TEXT("Upload Text"),
+	FILE("Upload File")
+}
+
 
 // ---- Shared Geographic & Integration Profiles ----
 
@@ -802,13 +812,22 @@ sealed interface SetAction {
 		override val stringId: String = UUID.randomUUID().toString(),
 		val stringShareXProfileId: String = "",
 		val boolUploadFile: Boolean = false,
+		val uploadMode: ShareXUploadMode? = null,
 		val stringTextContentTemplate: String = "{trigger_text}",
 		val stringTextFileNameTemplate: String = "snippet_{datetime}.txt",
 		val stringFilePathOrDirectory: String = "",
 		val boolPickLatestFileInDir: Boolean = false,
 		val boolCopyUrlToClipboard: Boolean = true,
 		val boolNotifyOnComplete: Boolean = true
-	) : SetAction
+	) : SetAction {
+		/**
+		 * Returns the active [ShareXUploadMode], preserving backward compatibility with legacy configs
+		 * that only stored [boolUploadFile].
+		 */
+		fun resolveEffectiveUploadMode(): ShareXUploadMode {
+			return uploadMode ?: if (boolUploadFile) ShareXUploadMode.FILE else ShareXUploadMode.TEXT
+		}
+	}
 
 	@Serializable
 	@SerialName("start_app")

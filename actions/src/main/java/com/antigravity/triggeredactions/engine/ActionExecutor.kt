@@ -31,6 +31,7 @@ import com.antigravity.triggeredactions.model.AudioStreamTarget
 import com.antigravity.triggeredactions.model.DndTargetMode
 import com.antigravity.triggeredactions.model.RingerModeFilter
 import com.antigravity.triggeredactions.model.SetAction
+import com.antigravity.triggeredactions.model.ShareXUploadMode
 import com.antigravity.triggeredactions.model.SmsRecipientMode
 import com.antigravity.triggeredactions.model.SoundProfile
 import com.antigravity.triggeredactions.model.SoundSourceMode
@@ -713,32 +714,43 @@ object ActionExecutor {
 			?: objRepo.flowShareXProfiles.value.firstOrNull()
 			?: return ActionStepOutcome(false, "ShareX Upload failed: No ShareX profile configured", objEventContext)
 
-		val objUploadRes = if (objAction.boolUploadFile) {
-			val stringResolvedPath = ContextTemplateEngine.renderTemplate(
-				objAction.stringFilePathOrDirectory,
-				objEventContext,
-				stringSetName,
-				stringSetDescription
-			).trim()
-			val fileBase = File(stringResolvedPath)
-			val fileTarget = if (objAction.boolPickLatestFileInDir && fileBase.isDirectory) {
-				fileBase.listFiles()?.filter { it.isFile }?.maxByOrNull { it.lastModified() }
-			} else {
-				fileBase
+		val enumMode = objAction.resolveEffectiveUploadMode()
+		val stringCandidatePath = ContextTemplateEngine.renderTemplate(
+			objAction.stringFilePathOrDirectory.ifBlank { "{trigger_source}" },
+			objEventContext,
+			stringSetName,
+			stringSetDescription
+		).trim()
+		val fileCandidateBase = if (stringCandidatePath.isNotEmpty()) File(stringCandidatePath) else null
+		val fileResolvedTarget = when {
+			fileCandidateBase == null -> null
+			objAction.boolPickLatestFileInDir && fileCandidateBase.isDirectory -> {
+				fileCandidateBase.listFiles()?.filter { it.isFile }?.maxByOrNull { it.lastModified() }
 			}
-			if (fileTarget == null) {
-				return ActionStepOutcome(false, "ShareX Upload failed: No file found in $stringResolvedPath", objEventContext)
+			fileCandidateBase.exists() && fileCandidateBase.isFile -> fileCandidateBase
+			else -> null
+		}
+
+		val boolShouldUploadFile = when (enumMode) {
+			ShareXUploadMode.FILE -> true
+			ShareXUploadMode.TEXT -> false
+			ShareXUploadMode.AUTO_DETECT -> fileResolvedTarget != null
+		}
+
+		val objUploadRes = if (boolShouldUploadFile) {
+			if (fileResolvedTarget == null) {
+				return ActionStepOutcome(false, "ShareX Upload failed: No file found at $stringCandidatePath", objEventContext)
 			}
-			ShareXClient.uploadFile(objProfile, fileTarget)
+			ShareXClient.uploadFile(objProfile, fileResolvedTarget)
 		} else {
 			val stringText = ContextTemplateEngine.renderTemplate(
-				objAction.stringTextContentTemplate,
+				objAction.stringTextContentTemplate.ifBlank { "{trigger_text}" },
 				objEventContext,
 				stringSetName,
 				stringSetDescription
 			)
 			val stringFileName = ContextTemplateEngine.renderTemplate(
-				objAction.stringTextFileNameTemplate,
+				objAction.stringTextFileNameTemplate.ifBlank { "snippet_{datetime}.txt" },
 				objEventContext,
 				stringSetName,
 				stringSetDescription

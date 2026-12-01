@@ -136,18 +136,30 @@ class TriggeredWallpaperService : WallpaperService() {
 			}
 		})
 
+		private val internalRefreshReceiver = object : BroadcastReceiver() {
+			override fun onReceive(context: Context?, intent: Intent?) {
+				if (intent?.action == ACTION_REFRESH_FRAME) {
+					engineScope.launch {
+						syncBitmapsAndDraw(objRepository.flowSettings.value)
+					}
+				}
+			}
+		}
+
 		private val stateReceiver = object : BroadcastReceiver() {
 			override fun onReceive(context: Context?, intent: Intent?) {
 				val stringAction = intent?.action ?: return
 				when (stringAction) {
-					ACTION_REFRESH_FRAME -> {
-						engineScope.launch {
-							syncBitmapsAndDraw(objRepository.flowSettings.value)
-						}
-					}
 					Intent.ACTION_USER_PRESENT -> {
 						if (boolIsVisible) {
 							drawFrame()
+						}
+						// Re-draw shortly after unlock in case KeyguardManager.isKeyguardLocked lags behind ACTION_USER_PRESENT
+						engineScope.launch {
+							delay(250L)
+							if (boolIsVisible) {
+								drawFrame()
+							}
 						}
 						// Tablet edge case: lockscreen was landscape, homescreen is portrait.
 						// Give the window manager / launcher 1.2s to settle into portrait, then double-check conditions
@@ -163,7 +175,8 @@ class TriggeredWallpaperService : WallpaperService() {
 							WallpaperTarget.HOME,
 							listSets,
 							listGeos,
-							objSettings
+							objSettings,
+							objRepository.flowUserTokens.value
 						)
 
 						val longNow = System.currentTimeMillis()
@@ -202,16 +215,18 @@ class TriggeredWallpaperService : WallpaperService() {
 			listActiveEngines.add(this)
 			setTouchEventsEnabled(true)
 
-			val filter = IntentFilter().apply {
-				addAction(ACTION_REFRESH_FRAME)
+			val systemFilter = IntentFilter().apply {
 				addAction(Intent.ACTION_USER_PRESENT)
 				addAction(Intent.ACTION_SCREEN_ON)
 				addAction(Intent.ACTION_SCREEN_OFF)
 			}
+			val internalFilter = IntentFilter(ACTION_REFRESH_FRAME)
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-				registerReceiver(stateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+				registerReceiver(stateReceiver, systemFilter, Context.RECEIVER_EXPORTED)
+				registerReceiver(internalRefreshReceiver, internalFilter, Context.RECEIVER_NOT_EXPORTED)
 			} else {
-				registerReceiver(stateReceiver, filter)
+				registerReceiver(stateReceiver, systemFilter)
+				registerReceiver(internalRefreshReceiver, internalFilter)
 			}
 
 			// Schedule alarms, geofences, and notification once
@@ -287,6 +302,11 @@ class TriggeredWallpaperService : WallpaperService() {
 			} catch (e: Exception) {
 				e.printStackTrace()
 			}
+			try {
+				unregisterReceiver(internalRefreshReceiver)
+			} catch (e: Exception) {
+				e.printStackTrace()
+			}
 			engineScope.cancel()
 			bitmapCachedHome?.recycle()
 			bitmapCachedLock?.recycle()
@@ -306,7 +326,8 @@ class TriggeredWallpaperService : WallpaperService() {
 					WallpaperTarget.HOME,
 					listSets,
 					listGeos,
-					objSettings
+					objSettings,
+					objRepository.flowUserTokens.value
 				)
 				val longNow = System.currentTimeMillis()
 				val intInterval = objHomeSet?.intIntervalMinutes ?: 0

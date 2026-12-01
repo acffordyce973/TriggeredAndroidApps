@@ -2,6 +2,7 @@ package com.antigravity.triggeredactions
 
 import android.app.Application
 import com.antigravity.triggeredactions.data.ActionsRepository
+import com.antigravity.triggeredactions.engine.TriggerDispatcher
 import com.antigravity.triggeredactions.notification.ActionNotificationHelper
 import com.antigravity.triggeredactions.scheduler.ActionAlarmScheduler
 import com.antigravity.triggeredactions.scheduler.ActionGeofenceScheduler
@@ -73,6 +74,8 @@ class TriggeredActionsApp : Application() {
 				objRepo.flowActionSets.value,
 				objRepo.flowSettings.value.boolMasterEngineEnabled
 			)
+			// Catch-up Device Booted dispatch if OS boot count incremented (handles delayed unlocks or OEM-suppressed BOOT_COMPLETED)
+			TriggerDispatcher.onDeviceBooted(this@TriggeredActionsApp)
 		}
 	}
 }

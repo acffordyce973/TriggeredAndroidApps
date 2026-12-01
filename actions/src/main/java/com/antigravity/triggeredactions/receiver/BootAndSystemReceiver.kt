@@ -47,7 +47,8 @@ class BootAndSystemReceiver : BroadcastReceiver() {
 						objAppCtx,
 						listGeos,
 						listSets,
-						objSettings.boolMasterEngineEnabled
+						objSettings.boolMasterEngineEnabled,
+						objRepo.flowUserTokens.value
 					)
 					ActionAlarmScheduler.synchronizeTimeTriggers(
 						objAppCtx,
@@ -56,11 +57,9 @@ class BootAndSystemReceiver : BroadcastReceiver() {
 					)
 					TriggeredMonitorService.synchronizeMonitorService(objAppCtx, listSets, objSettings)
 
-					if ((stringAction == Intent.ACTION_BOOT_COMPLETED ||
-							stringAction == "android.intent.action.QUICKBOOT_POWERON") &&
-						!boolBootDispatched
+					if (stringAction == Intent.ACTION_BOOT_COMPLETED ||
+						stringAction == "android.intent.action.QUICKBOOT_POWERON"
 					) {
-						boolBootDispatched = true
 						TriggerDispatcher.onDeviceBooted(objAppCtx)
 					}
 				}

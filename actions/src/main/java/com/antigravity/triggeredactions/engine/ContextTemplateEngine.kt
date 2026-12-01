@@ -772,7 +772,11 @@ object ContextTemplateEngine {
 				"Send SMS -> $stringDest"
 			}
 			is SetAction.SendWebhookAction -> if (objAction.boolIsDiscordFormat) "Discord Webhook" else "HTTP Webhook (${objAction.stringHttpMethod})"
-			is SetAction.ShareXUploadAction -> if (objAction.boolUploadFile) "ShareX Upload File" else "ShareX Upload Text"
+			is SetAction.ShareXUploadAction -> when (objAction.resolveEffectiveUploadMode()) {
+				com.antigravity.triggeredactions.model.ShareXUploadMode.AUTO_DETECT -> "ShareX Upload (Auto)"
+				com.antigravity.triggeredactions.model.ShareXUploadMode.FILE -> "ShareX Upload File"
+				com.antigravity.triggeredactions.model.ShareXUploadMode.TEXT -> "ShareX Upload Text"
+			}
 			is SetAction.StartAppAction -> "Start App: ${objAction.stringPackageName.substringAfterLast('.').ifBlank { "Unset" }}"
 			is SetAction.StartAppShortcutAction -> "Shortcut: ${objAction.stringShortcutLabel.ifBlank { objAction.stringPackageName }}"
 			is SetAction.StartAppActivityAction -> {

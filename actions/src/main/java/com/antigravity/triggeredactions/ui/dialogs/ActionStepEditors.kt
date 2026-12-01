@@ -55,6 +55,7 @@ import com.antigravity.triggeredactions.model.DndTargetMode
 import com.antigravity.triggeredactions.model.RingerModeFilter
 import com.antigravity.triggeredactions.model.SetAction
 import com.antigravity.triggeredactions.model.ShareXProfile
+import com.antigravity.triggeredactions.model.ShareXUploadMode
 import com.antigravity.triggeredactions.model.SmsRecipientMode
 import com.antigravity.triggeredactions.model.SoundProfile
 import com.antigravity.triggeredactions.model.SystemActivityPreset
@@ -96,11 +97,13 @@ fun AddActionTypeDialog(
 				stringBodyOrMessageTemplate = ""
 			)
 		},
-		"ShareX Compatible Upload (Text / File)" to {
+		"ShareX Compatible Upload (Auto / Text / File)" to {
 			SetAction.ShareXUploadAction(
 				stringShareXProfileId = stringDefaultShareX,
+				uploadMode = ShareXUploadMode.AUTO_DETECT,
 				stringTextContentTemplate = "",
-				stringTextFileNameTemplate = ""
+				stringTextFileNameTemplate = "",
+				stringFilePathOrDirectory = ""
 			)
 		},
 		"Start App" to { SetAction.StartAppAction() },
@@ -572,31 +575,43 @@ fun ActionStepEditorCard(
 							}
 						}
 					}
-					Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-						FilterChip(
-							selected = !objAction.boolUploadFile,
-							onClick = { onUpdate(objAction.copy(boolUploadFile = false)) },
-							label = { Text("Upload Text") }
-						)
-						FilterChip(
-							selected = objAction.boolUploadFile,
-							onClick = { onUpdate(objAction.copy(boolUploadFile = true)) },
-							label = { Text("Upload File") }
+					val enumCurrentMode = objAction.resolveEffectiveUploadMode()
+					FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+						ShareXUploadMode.entries.forEach { enumMode ->
+							FilterChip(
+								selected = enumCurrentMode == enumMode,
+								onClick = {
+									onUpdate(
+										objAction.copy(
+											uploadMode = enumMode,
+											boolUploadFile = enumMode == ShareXUploadMode.FILE
+										)
+									)
+								},
+								label = { Text(enumMode.stringLabel, style = MaterialTheme.typography.labelSmall) }
+							)
+						}
+					}
+					if (enumCurrentMode == ShareXUploadMode.AUTO_DETECT) {
+						Text(
+							text = "Automatically uploads as a File if {trigger_source} (or the optional File Path below) points to a real file (image, video, audio, archive, PDF); otherwise uploads as Text using {trigger_text}.",
+							style = MaterialTheme.typography.bodySmall,
+							color = MaterialTheme.colorScheme.onSurfaceVariant
 						)
 					}
-					if (!objAction.boolUploadFile) {
+					if (enumCurrentMode == ShareXUploadMode.TEXT || enumCurrentMode == ShareXUploadMode.AUTO_DETECT) {
 						PlaceholderHintTextField(
 							stringValue = objAction.stringTextFileNameTemplate,
 							onValueChange = { onUpdate(objAction.copy(stringTextFileNameTemplate = it)) },
-							stringLabel = "Filename",
+							stringLabel = if (enumCurrentMode == ShareXUploadMode.AUTO_DETECT) "Text Fallback Filename (Optional)" else "Filename",
 							stringExampleHint = "e.g. snippet_{datetime}.txt",
 							boolSingleLine = true
 						)
 						PlaceholderHintTextField(
 							stringValue = objAction.stringTextContentTemplate,
 							onValueChange = { onUpdate(objAction.copy(stringTextContentTemplate = it)) },
-							stringLabel = "Text Content to Upload",
-							stringExampleHint = "e.g. [{datetime}] {trigger_title}\n{trigger_text}",
+							stringLabel = if (enumCurrentMode == ShareXUploadMode.AUTO_DETECT) "Text Content Fallback (Blank = {trigger_text})" else "Text Content to Upload",
+							stringExampleHint = "e.g. {trigger_text}",
 							intMinLines = 2
 						)
 						val funcInsert: (String) -> Unit = { token ->
@@ -609,12 +624,13 @@ fun ActionStepEditorCard(
 								boolShowTokenGuide = true
 							}
 						)
-					} else {
+					}
+					if (enumCurrentMode == ShareXUploadMode.FILE || enumCurrentMode == ShareXUploadMode.AUTO_DETECT) {
 						PlaceholderHintTextField(
 							stringValue = objAction.stringFilePathOrDirectory,
 							onValueChange = { onUpdate(objAction.copy(stringFilePathOrDirectory = it)) },
-							stringLabel = "File Path or Folder Path",
-							stringExampleHint = "e.g. /storage/emulated/0/Pictures/Screenshots",
+							stringLabel = if (enumCurrentMode == ShareXUploadMode.AUTO_DETECT) "File Path Override (Blank = {trigger_source})" else "File Path or Folder Path",
+							stringExampleHint = "e.g. {trigger_source} or /storage/emulated/0/Pictures/Screenshots",
 							boolSingleLine = true
 						)
 						Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
