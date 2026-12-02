@@ -15,6 +15,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
 import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -34,10 +36,15 @@ import com.antigravity.triggeredactions.model.LiveDeviceState
 import com.antigravity.triggeredactions.model.VolumeChannel
 import com.antigravity.triggeredactions.service.TriggeredNotificationListenerService
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import java.util.Calendar
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 
 /**
  * Collects live hardware, network, Bluetooth, audio, telephony, notification, location, and foreground app states
@@ -179,6 +186,80 @@ object DeviceStateCollector {
 		intLastCallState = intState
 		stringActiveCallNumber = if (intState == TelephonyManager.CALL_STATE_IDLE) "" else stringNumber
 		refreshDeviceState(objContext)
+	}
+
+	/**
+	 * Reads the freshest cached OS location synchronously from [LocationManager] (zero GPS radio wakeup).
+	 *
+	 * @param objContext Android context.
+	 * @return Most recent [Location] across available providers, or null if unavailable.
+	 */
+	@SuppressLint("MissingPermission")
+	private fun readSynchronousLastKnownLocation(objContext: Context): Location? {
+		if (!hasForegroundLocationPermission(objContext)) return null
+		return runCatching {
+			val objLocMgr = objContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+			val listProviders = buildList {
+				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
+				add(LocationManager.PASSIVE_PROVIDER)
+				add(LocationManager.NETWORK_PROVIDER)
+				add(LocationManager.GPS_PROVIDER)
+			}
+			listProviders
+				.mapNotNull { stringProv -> runCatching { objLocMgr.getLastKnownLocation(stringProv) }.getOrNull() }
+				.maxByOrNull { it.time }
+		}.getOrNull()
+	}
+
+	/**
+	 * Guarantees that a cached location fix is populated before evaluating a [com.antigravity.triggeredactions.model.SetCondition.GeofenceCondition]
+	 * in a cold-started background process (such as after device boot or an overnight alarm).
+	 * Uses zero-power cached lookups first, falling back to a single balanced-power FusedLocation fix with a tight timeout.
+	 *
+	 * @param objContext Android context.
+	 * @param longTimeoutMs Maximum time to wait for a FusedLocation fix if no cached fix exists.
+	 */
+	@SuppressLint("MissingPermission")
+	suspend fun ensureCachedLocationAvailable(objContext: Context, longTimeoutMs: Long = 3500L) {
+		if (doubleCachedLat != null && doubleCachedLng != null) return
+		if (!hasForegroundLocationPermission(objContext)) return
+
+		readSynchronousLastKnownLocation(objContext)?.let { objLoc ->
+			doubleCachedLat = objLoc.latitude
+			doubleCachedLng = objLoc.longitude
+			return
+		}
+
+		val objClient = runCatching { LocationServices.getFusedLocationProviderClient(objContext) }.getOrNull() ?: return
+
+		val objLastLoc = withTimeoutOrNull(longTimeoutMs) {
+			suspendCancellableCoroutine<Location?> { objCont ->
+				objClient.lastLocation
+					.addOnSuccessListener { objLoc -> if (objCont.isActive) objCont.resume(objLoc) }
+					.addOnFailureListener { if (objCont.isActive) objCont.resume(null) }
+			}
+		}
+		if (objLastLoc != null) {
+			doubleCachedLat = objLastLoc.latitude
+			doubleCachedLng = objLastLoc.longitude
+			return
+		}
+
+		// Cold boot fallback: request a single balanced-power (Wi-Fi/cell) fix with bounded timeout
+		val objCancelSource = CancellationTokenSource()
+		val objCurrentLoc = withTimeoutOrNull(longTimeoutMs) {
+			suspendCancellableCoroutine<Location?> { objCont ->
+				objCont.invokeOnCancellation { objCancelSource.cancel() }
+				objClient.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, objCancelSource.token)
+					.addOnSuccessListener { objLoc -> if (objCont.isActive) objCont.resume(objLoc) }
+					.addOnFailureListener { if (objCont.isActive) objCont.resume(null) }
+			}
+		}
+		objCancelSource.cancel()
+		if (objCurrentLoc != null) {
+			doubleCachedLat = objCurrentLoc.latitude
+			doubleCachedLng = objCurrentLoc.longitude
+		}
 	}
 
 	/**
@@ -384,6 +465,14 @@ object DeviceStateCollector {
 		val intCalDow = objCal.get(Calendar.DAY_OF_WEEK)
 		val intIsoDow = if (intCalDow == Calendar.SUNDAY) 7 else intCalDow - 1
 		val intMonth = objCal.get(Calendar.MONTH) + 1
+
+		// Populate cached coordinates synchronously from LocationManager if cold-started
+		if (doubleCachedLat == null || doubleCachedLng == null) {
+			readSynchronousLastKnownLocation(objContext)?.let { objLoc ->
+				doubleCachedLat = objLoc.latitude
+				doubleCachedLng = objLoc.longitude
+			}
+		}
 
 		// Foreground App via UsageStatsManager (Banking-App Safe)
 		val pairUsage = queryForegroundUsageInfo(objContext)

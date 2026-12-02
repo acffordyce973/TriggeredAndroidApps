@@ -165,6 +165,7 @@
 			<intent-filter>
 				<action android:name="com.antigravity.triggeredactions.ACTION_TIME_TRIGGER" />
 				<action android:name="com.antigravity.triggeredactions.ACTION_RESUME_WAIT" />
+				<action android:name="com.antigravity.triggeredactions.ACTION_BOOT_DELAY_EVAL" />
 			</intent-filter>
 		</receiver>
 

@@ -1,8 +1,12 @@
 package com.antigravity.triggeredactions.engine
 
+import android.app.AlarmManager
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
+import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import com.antigravity.triggeredactions.data.ActionsRepository
@@ -18,10 +22,12 @@ import com.antigravity.triggeredactions.model.MissedCallFilter
 import com.antigravity.triggeredactions.model.NotificationDismissReason
 import com.antigravity.triggeredactions.model.RingerModeFilter
 import com.antigravity.triggeredactions.model.SetAction
+import com.antigravity.triggeredactions.model.SetCondition
 import com.antigravity.triggeredactions.model.SetTrigger
 import com.antigravity.triggeredactions.model.TextMatchMode
 import com.antigravity.triggeredactions.model.TriggerEventContext
 import com.antigravity.triggeredactions.model.VolumeChannel
+import com.antigravity.triggeredactions.receiver.AlarmBroadcastReceiver
 import com.antigravity.triggeredactions.service.TriggeredExecutionService
 import com.antigravity.triggeredcore.model.TokenKeyHelper
 import com.antigravity.triggeredcore.model.UserToken
@@ -188,7 +194,11 @@ object TriggerDispatcher {
 
 				if (objMatchedContext == null) continue
 
-				val objState = objLazyState ?: DeviceStateCollector.refreshDeviceState(objContext).also { objLazyState = it }
+				var objState = objLazyState ?: DeviceStateCollector.refreshDeviceState(objContext).also { objLazyState = it }
+				if (objState.doubleLatitude == null && objSet.listConditions.any { it is SetCondition.GeofenceCondition }) {
+					DeviceStateCollector.ensureCachedLocationAvailable(objContext)
+					objState = DeviceStateCollector.refreshDeviceState(objContext).also { objLazyState = it }
+				}
 				val boolConditionsMet = ConditionEvaluator.evaluateSetConditions(
 					objSet = objSet,
 					objState = objState,
@@ -261,6 +271,9 @@ object TriggerDispatcher {
 
 		val listGeofences = objRepo.flowGeofences.value
 		val listUserTokens = objRepo.flowUserTokens.value
+		if (objSet.listConditions.any { it is SetCondition.GeofenceCondition }) {
+			DeviceStateCollector.ensureCachedLocationAvailable(objContext)
+		}
 		val objState = DeviceStateCollector.refreshDeviceState(objContext)
 		val stringTimeOption = if (objTrigger.boolIsInterval) {
 			"Every ${objTrigger.intIntervalMinutes}m"
@@ -858,16 +871,39 @@ object TriggerDispatcher {
 
 		val listGeofences = objRepo.flowGeofences.value
 		val listUserTokens = objRepo.flowUserTokens.value
+		val listBootSets = objRepo.flowActionSets.value.filter { objSet ->
+			objSet.boolIsEnabled && objSet.listTriggers.any { it is SetTrigger.DeviceBootedTrigger }
+		}
+		if (listBootSets.isEmpty()) return
+
+		val listImmediateSets = listBootSets.filter { objSet ->
+			val objBoot = objSet.listTriggers.filterIsInstance<SetTrigger.DeviceBootedTrigger>().first()
+			objBoot.intBootDelaySeconds <= 0
+		}
+		val listDelayedSets = listBootSets.filter { objSet ->
+			val objBoot = objSet.listTriggers.filterIsInstance<SetTrigger.DeviceBootedTrigger>().first()
+			objBoot.intBootDelaySeconds > 0
+		}
+
+		// Schedule delayed boot sets FIRST so their conditions (Geofence, Wi-Fi, etc.) are evaluated AFTER the boot delay
+		for (objSet in listDelayedSets) {
+			val objBootTrigger = objSet.listTriggers.filterIsInstance<SetTrigger.DeviceBootedTrigger>().first()
+			scheduleBootDelayEvaluation(objAppCtx, objSet.stringId, objBootTrigger.intBootDelaySeconds)
+		}
+
+		if (listImmediateSets.isEmpty()) return
+
+		if (listImmediateSets.any { objSet -> objSet.listConditions.any { it is SetCondition.GeofenceCondition } }) {
+			DeviceStateCollector.ensureCachedLocationAvailable(objAppCtx)
+		}
 		val objState = DeviceStateCollector.refreshDeviceState(objAppCtx)
 
-		for (objSet in objRepo.flowActionSets.value.filter { it.boolIsEnabled }) {
-			val objBootTrigger = objSet.listTriggers.filterIsInstance<SetTrigger.DeviceBootedTrigger>().firstOrNull()
-				?: continue
+		for (objSet in listImmediateSets) {
 			val objCtx = enrichWithDeviceState(
 				TriggerEventContext(
 					stringTriggerType = "Device Booted",
 					stringTriggerSummary = "Device Booted",
-					stringTriggerOption = if (objBootTrigger.intBootDelaySeconds > 0) "+${objBootTrigger.intBootDelaySeconds}s" else "Boot Completed"
+					stringTriggerOption = "Boot Completed"
 				),
 				objState,
 				listGeofences
@@ -881,19 +917,85 @@ object TriggerDispatcher {
 					listUserTokens = listUserTokens
 				)
 			) {
-				val objEffectiveSet = if (objBootTrigger.intBootDelaySeconds > 0) {
-					objSet.copy(
-						listActions = listOf(
-							SetAction.WaitDelayAction(
-								intDelaySeconds = objBootTrigger.intBootDelaySeconds
-							)
-						) + objSet.listActions
-					)
-				} else {
-					objSet
-				}
-				TriggeredExecutionService.enqueueActionSet(objAppCtx, objEffectiveSet, objCtx)
+				TriggeredExecutionService.enqueueActionSet(objAppCtx, objSet, objCtx)
 			}
+		}
+	}
+
+	/**
+	 * Evaluates a delayed [SetTrigger.DeviceBootedTrigger] set after its configured post-boot delay has elapsed,
+	 * ensuring Wi-Fi, cached/fused location, and system services have settled before checking conditions.
+	 *
+	 * @param objContext Android context.
+	 * @param stringTargetSetId Target ActionSet ID.
+	 * @param intBootDelaySeconds Configured post-boot delay in seconds.
+	 */
+	suspend fun onBootDelayElapsed(
+		objContext: Context,
+		stringTargetSetId: String,
+		intBootDelaySeconds: Int
+	) {
+		val objAppCtx = objContext.applicationContext
+		val objRepo = ActionsRepository.getInstance(objAppCtx)
+		objRepo.ensureLoaded()
+		if (!objRepo.flowSettings.value.boolMasterEngineEnabled) return
+
+		val objSet = objRepo.flowActionSets.value.find { it.stringId == stringTargetSetId && it.boolIsEnabled } ?: return
+		val listGeofences = objRepo.flowGeofences.value
+		val listUserTokens = objRepo.flowUserTokens.value
+
+		if (objSet.listConditions.any { it is SetCondition.GeofenceCondition }) {
+			DeviceStateCollector.ensureCachedLocationAvailable(objAppCtx)
+		}
+		val objState = DeviceStateCollector.refreshDeviceState(objAppCtx)
+		val objCtx = enrichWithDeviceState(
+			TriggerEventContext(
+				stringTriggerType = "Device Booted",
+				stringTriggerSummary = "Device Booted (+${intBootDelaySeconds}s)",
+				stringTriggerOption = "+${intBootDelaySeconds}s"
+			),
+			objState,
+			listGeofences
+		)
+		if (ConditionEvaluator.evaluateSetConditions(
+				objSet = objSet,
+				objState = objState,
+				listGeofences = listGeofences,
+				objEventContext = objCtx,
+				boolIgnoreUnsupported = objRepo.flowSettings.value.boolIgnoreUnsupportedConditions,
+				listUserTokens = listUserTokens
+			)
+		) {
+			TriggeredExecutionService.enqueueActionSet(objAppCtx, objSet, objCtx)
+		}
+	}
+
+	private fun scheduleBootDelayEvaluation(
+		objAppCtx: Context,
+		stringSetId: String,
+		intDelaySeconds: Int
+	) {
+		val objAlarmMgr = objAppCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+		val intentEval = Intent(objAppCtx, AlarmBroadcastReceiver::class.java).apply {
+			action = AlarmBroadcastReceiver.ACTION_BOOT_DELAY_EVAL
+			putExtra(AlarmBroadcastReceiver.EXTRA_SET_ID, stringSetId)
+			putExtra(AlarmBroadcastReceiver.EXTRA_BOOT_DELAY_SECONDS, intDelaySeconds)
+		}
+		val piEval = PendingIntent.getBroadcast(
+			objAppCtx,
+			"boot_delay:$stringSetId".hashCode(),
+			intentEval,
+			PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+		)
+		val longWakeAtMs = System.currentTimeMillis() + (intDelaySeconds.coerceAtLeast(1) * 1000L)
+		try {
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !objAlarmMgr.canScheduleExactAlarms()) {
+				objAlarmMgr.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, longWakeAtMs, piEval)
+			} else {
+				objAlarmMgr.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, longWakeAtMs, piEval)
+			}
+		} catch (objException: SecurityException) {
+			objAlarmMgr.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, longWakeAtMs, piEval)
 		}
 	}
 

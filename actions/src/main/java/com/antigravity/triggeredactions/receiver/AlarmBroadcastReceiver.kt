@@ -28,6 +28,25 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
 			return
 		}
 
+		if (stringAction == ACTION_BOOT_DELAY_EVAL) {
+			val stringSetId = objIntent.getStringExtra(EXTRA_SET_ID) ?: return
+			val intDelaySecs = objIntent.getIntExtra(EXTRA_BOOT_DELAY_SECONDS, 0)
+			val objPending = goAsync()
+			CoroutineScope(Dispatchers.IO).launch {
+				try {
+					TriggerDispatcher.onBootDelayElapsed(objAppCtx, stringSetId, intDelaySecs)
+				} catch (objException: Exception) {
+					Log.e(
+						TAG,
+						"[AlarmBroadcastReceiver] Error evaluating delayed boot trigger $stringSetId - ${objException.javaClass.simpleName}: ${objException.message}"
+					)
+				} finally {
+					objPending.finish()
+				}
+			}
+			return
+		}
+
 		if (stringAction == ACTION_TIME_TRIGGER) {
 			val stringSetId = objIntent.getStringExtra(EXTRA_SET_ID) ?: return
 			val stringTriggerId = objIntent.getStringExtra(EXTRA_TRIGGER_ID) ?: return
@@ -64,8 +83,10 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
 		private const val TAG = "AlarmBroadcastReceiver"
 		const val ACTION_TIME_TRIGGER = "com.antigravity.triggeredactions.ACTION_TIME_TRIGGER"
 		const val ACTION_RESUME_WAIT = "com.antigravity.triggeredactions.ACTION_RESUME_WAIT"
+		const val ACTION_BOOT_DELAY_EVAL = "com.antigravity.triggeredactions.ACTION_BOOT_DELAY_EVAL"
 		const val EXTRA_SET_ID = "extra_set_id"
 		const val EXTRA_TRIGGER_ID = "extra_trigger_id"
 		const val EXTRA_EXECUTION_TOKEN = "extra_execution_token"
+		const val EXTRA_BOOT_DELAY_SECONDS = "extra_boot_delay_seconds"
 	}
 }
