@@ -648,6 +648,13 @@ fun ActionStepEditorCard(
 							onCheckedChange = { onUpdate(objAction.copy(boolCopyUrlToClipboard = it)) }
 						)
 					}
+					Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+						Text("Show Upload Status Notification")
+						Switch(
+							checked = objAction.boolNotifyOnComplete,
+							onCheckedChange = { onUpdate(objAction.copy(boolNotifyOnComplete = it)) }
+						)
+					}
 				}
 
 				is SetAction.StartAppAction -> {

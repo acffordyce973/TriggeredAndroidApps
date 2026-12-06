@@ -710,9 +710,21 @@ object ActionExecutor {
 	): ActionStepOutcome {
 		val objRepo = ActionsRepository.getInstance(objContext)
 		objRepo.ensureLoaded()
+		val intUploadNotifId = ActionNotificationHelper.allocateUploadStatusNotificationId()
 		val objProfile = objRepo.flowShareXProfiles.value.find { it.stringId == objAction.stringShareXProfileId }
 			?: objRepo.flowShareXProfiles.value.firstOrNull()
-			?: return ActionStepOutcome(false, "ShareX Upload failed: No ShareX profile configured", objEventContext)
+		if (objProfile == null) {
+			if (objAction.boolNotifyOnComplete) {
+				ActionNotificationHelper.postShareXUploadResultNotification(
+					objContext = objContext,
+					intNotificationId = intUploadNotifId,
+					stringProfileName = "ShareX",
+					boolSuccess = false,
+					stringDetail = "No ShareX profile configured."
+				)
+			}
+			return ActionStepOutcome(false, "ShareX Upload failed: No ShareX profile configured", objEventContext)
+		}
 
 		val enumMode = objAction.resolveEffectiveUploadMode()
 		val stringCandidatePath = ContextTemplateEngine.renderTemplate(
@@ -739,9 +751,49 @@ object ActionExecutor {
 
 		val objUploadRes = if (boolShouldUploadFile) {
 			if (fileResolvedTarget == null) {
-				return ActionStepOutcome(false, "ShareX Upload failed: No file found at $stringCandidatePath", objEventContext)
+				val stringErr = "No file found at $stringCandidatePath"
+				if (objAction.boolNotifyOnComplete) {
+					ActionNotificationHelper.postShareXUploadResultNotification(
+						objContext = objContext,
+						intNotificationId = intUploadNotifId,
+						stringProfileName = objProfile.stringName,
+						boolSuccess = false,
+						stringDetail = stringErr
+					)
+				}
+				return ActionStepOutcome(false, "ShareX Upload failed: $stringErr", objEventContext)
 			}
-			ShareXClient.uploadFile(objProfile, fileResolvedTarget)
+			if (objAction.boolNotifyOnComplete) {
+				ActionNotificationHelper.postShareXUploadProgressNotification(
+					objContext = objContext,
+					intNotificationId = intUploadNotifId,
+					stringProfileName = objProfile.stringName,
+					stringTargetLabel = fileResolvedTarget.name,
+					intPercent = 0
+				)
+			}
+			ShareXClient.uploadFile(
+				objProfile = objProfile,
+				fileTarget = fileResolvedTarget,
+				onProgress = if (objAction.boolNotifyOnComplete) {
+					{ longWritten, longTotal ->
+						val intPct = if (longTotal > 0L) {
+							((longWritten * 100L) / longTotal).toInt().coerceIn(0, 100)
+						} else {
+							-1
+						}
+						ActionNotificationHelper.postShareXUploadProgressNotification(
+							objContext = objContext,
+							intNotificationId = intUploadNotifId,
+							stringProfileName = objProfile.stringName,
+							stringTargetLabel = fileResolvedTarget.name,
+							intPercent = intPct
+						)
+					}
+				} else {
+					null
+				}
+			)
 		} else {
 			val stringText = ContextTemplateEngine.renderTemplate(
 				objAction.stringTextContentTemplate.ifBlank { "{trigger_text}" },
@@ -755,10 +807,50 @@ object ActionExecutor {
 				stringSetName,
 				stringSetDescription
 			)
-			ShareXClient.uploadText(objProfile, stringText, stringFileName)
+			if (objAction.boolNotifyOnComplete) {
+				ActionNotificationHelper.postShareXUploadProgressNotification(
+					objContext = objContext,
+					intNotificationId = intUploadNotifId,
+					stringProfileName = objProfile.stringName,
+					stringTargetLabel = stringFileName,
+					intPercent = -1
+				)
+			}
+			ShareXClient.uploadText(
+				objProfile = objProfile,
+				stringTextContent = stringText,
+				stringFileName = stringFileName,
+				onProgress = if (objAction.boolNotifyOnComplete) {
+					{ longWritten, longTotal ->
+						val intPct = if (longTotal > 0L) {
+							((longWritten * 100L) / longTotal).toInt().coerceIn(0, 100)
+						} else {
+							-1
+						}
+						ActionNotificationHelper.postShareXUploadProgressNotification(
+							objContext = objContext,
+							intNotificationId = intUploadNotifId,
+							stringProfileName = objProfile.stringName,
+							stringTargetLabel = stringFileName,
+							intPercent = intPct
+						)
+					}
+				} else {
+					null
+				}
+			)
 		}
 
 		if (!objUploadRes.boolSuccess) {
+			if (objAction.boolNotifyOnComplete) {
+				ActionNotificationHelper.postShareXUploadResultNotification(
+					objContext = objContext,
+					intNotificationId = intUploadNotifId,
+					stringProfileName = objProfile.stringName,
+					boolSuccess = false,
+					stringDetail = objUploadRes.stringErrorDetail
+				)
+			}
 			return ActionStepOutcome(
 				boolSuccess = false,
 				stringStepSummary = "ShareX Upload failed: ${objUploadRes.stringErrorDetail}",
@@ -774,14 +866,13 @@ object ActionExecutor {
 			}
 		}
 
-		if (objAction.boolNotifyOnComplete && stringUrl.isNotBlank()) {
-			ActionNotificationHelper.postUserActionNotification(
+		if (objAction.boolNotifyOnComplete) {
+			ActionNotificationHelper.postShareXUploadResultNotification(
 				objContext = objContext,
-				stringTitle = "Uploaded to ${objProfile.stringName}",
-				stringMessage = stringUrl,
-				boolHighPriority = false,
-				stringCopyValue = stringUrl,
-				stringTapTarget = stringUrl
+				intNotificationId = intUploadNotifId,
+				stringProfileName = objProfile.stringName,
+				boolSuccess = true,
+				stringDetail = stringUrl
 			)
 		}
 

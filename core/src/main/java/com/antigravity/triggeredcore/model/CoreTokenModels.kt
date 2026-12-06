@@ -736,4 +736,46 @@ object TokenKeyHelper {
 
 		return listResult
 	}
+
+	/**
+	 * Filters and relevance-ranks installed `(appLabel, packageName)` pairs for a user search query.
+	 *
+	 * When [stringQuery] is blank, returns [listApps] in its original order without truncation.
+	 * When [stringQuery] is non-blank, matches are ranked so display-name matches always appear ahead
+	 * of incidental package-name matches (preventing `com.google.*` or `org.*` packages from crowding out
+	 * apps whose names start with the typed letters):
+	 * - Tier 0: Display name starts with query
+	 * - Tier 1: A word in the display name starts with query
+	 * - Tier 2: Display name contains query anywhere
+	 * - Tier 3: Package name contains query
+	 *
+	 * @param listApps Available `(appLabel, packageName)` pairs.
+	 * @param stringQuery Raw user search input.
+	 * @return Relevance-sorted matching `(appLabel, packageName)` pairs.
+	 */
+	fun filterAndRankInstalledApps(
+		listApps: List<Pair<String, String>>,
+		stringQuery: String
+	): List<Pair<String, String>> {
+		val stringQ = stringQuery.trim()
+		if (stringQ.isEmpty()) return listApps
+
+		val regexWordSplit = Regex("[\\s\\-_./:()]+")
+		return listApps.mapNotNull { pairApp ->
+			val stringLabel = pairApp.first
+			val stringPkg = pairApp.second
+			val intRank = when {
+				stringLabel.startsWith(stringQ, ignoreCase = true) -> 0
+				stringLabel.split(regexWordSplit).any { it.startsWith(stringQ, ignoreCase = true) } -> 1
+				stringLabel.contains(stringQ, ignoreCase = true) -> 2
+				stringPkg.contains(stringQ, ignoreCase = true) -> 3
+				else -> -1
+			}
+			if (intRank >= 0) intRank to pairApp else null
+		}.sortedWith(
+			compareBy<Pair<Int, Pair<String, String>>> { it.first }
+				.thenBy(String.CASE_INSENSITIVE_ORDER) { it.second.first }
+				.thenBy(String.CASE_INSENSITIVE_ORDER) { it.second.second }
+		).map { it.second }
+	}
 }

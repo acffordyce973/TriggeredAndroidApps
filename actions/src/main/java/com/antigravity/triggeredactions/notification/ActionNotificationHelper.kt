@@ -11,12 +11,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.antigravity.triggeredactions.MainActivity
 import com.antigravity.triggeredactions.R
 import com.antigravity.triggeredactions.receiver.NotificationActionReceiver
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Manages notification channels, foreground service notifications, and user-triggered notifications.
@@ -30,6 +32,48 @@ object ActionNotificationHelper {
 
 	const val NOTIFICATION_ID_MONITOR = 4101
 	const val NOTIFICATION_ID_EXECUTION = 4102
+
+	private const val TAG = "ActionNotificationHelper"
+	private val objNextUploadNotifId = AtomicInteger(20_000)
+
+	/**
+	 * Safely checks whether notifications are both enabled at the app level and granted `POST_NOTIFICATIONS`
+	 * on Android 13+. Never throws if system services are unavailable or notifications are blocked.
+	 *
+	 * @param objContext Android context.
+	 * @return True if posting a notification is permitted, false otherwise.
+	 */
+	fun canPostNotifications(objContext: Context): Boolean {
+		return try {
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+				ContextCompat.checkSelfPermission(objContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+			) {
+				return false
+			}
+			NotificationManagerCompat.from(objContext).areNotificationsEnabled()
+		} catch (objException: Exception) {
+			Log.w(
+				TAG,
+				"[ActionNotificationHelper] Error checking notification permission - ${objException.javaClass.simpleName}: ${objException.message}"
+			)
+			false
+		}
+	}
+
+	/**
+	 * Allocates a unique notification ID (`>= 20_000`) for a ShareX upload status notification so that
+	 * in-progress updates and final completion/error states replace the same notification in-place.
+	 *
+	 * @return Positive notification ID safe from colliding with foreground service IDs.
+	 */
+	fun allocateUploadStatusNotificationId(): Int {
+		val intCandidate = objNextUploadNotifId.getAndIncrement()
+		if (intCandidate > 29_999) {
+			objNextUploadNotifId.set(20_000)
+			return 20_000
+		}
+		return intCandidate
+	}
 
 	/**
 	 * Ensures all system and user alert notification channels exist.
@@ -183,58 +227,191 @@ object ActionNotificationHelper {
 		stringTapTarget: String = "",
 		stringNotificationIdKey: String = ""
 	) {
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-			ContextCompat.checkSelfPermission(objContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-		) {
+		if (!canPostNotifications(objContext)) {
 			return
 		}
 
-		ensureChannelsCreated(objContext)
-		val stringChannelId = if (boolHighPriority) CHANNEL_USER_HIGH_ID else CHANNEL_USER_DEFAULT_ID
-		val intNotifId = resolveNotificationId(stringNotificationIdKey)
+		try {
+			ensureChannelsCreated(objContext)
+			val stringChannelId = if (boolHighPriority) CHANNEL_USER_HIGH_ID else CHANNEL_USER_DEFAULT_ID
+			val intNotifId = resolveNotificationId(stringNotificationIdKey)
 
-		val intentTap = when {
-			stringTapTarget.startsWith("http://", ignoreCase = true) ||
-				stringTapTarget.startsWith("https://", ignoreCase = true) -> {
-				Intent(Intent.ACTION_VIEW, Uri.parse(stringTapTarget)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+			val intentTap = when {
+				stringTapTarget.startsWith("http://", ignoreCase = true) ||
+					stringTapTarget.startsWith("https://", ignoreCase = true) -> {
+					Intent(Intent.ACTION_VIEW, Uri.parse(stringTapTarget)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+				}
+				stringTapTarget.isNotBlank() -> {
+					objContext.packageManager.getLaunchIntentForPackage(stringTapTarget)
+						?: Intent(objContext, MainActivity::class.java)
+				}
+				else -> Intent(objContext, MainActivity::class.java)
 			}
-			stringTapTarget.isNotBlank() -> {
-				objContext.packageManager.getLaunchIntentForPackage(stringTapTarget)
-					?: Intent(objContext, MainActivity::class.java)
-			}
-			else -> Intent(objContext, MainActivity::class.java)
-		}
 
-		val piTap = PendingIntent.getActivity(
-			objContext,
-			intNotifId,
-			intentTap,
-			PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-		)
-
-		val objBuilder = NotificationCompat.Builder(objContext, stringChannelId)
-			.setSmallIcon(R.drawable.ic_notification)
-			.setContentTitle(stringTitle.ifBlank { "Triggered Actions" })
-			.setContentText(stringMessage)
-			.setStyle(NotificationCompat.BigTextStyle().bigText(stringMessage))
-			.setContentIntent(piTap)
-			.setAutoCancel(true)
-			.setPriority(if (boolHighPriority) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
-
-		if (stringCopyValue.isNotBlank()) {
-			val intentCopy = Intent(objContext, NotificationActionReceiver::class.java).apply {
-				action = NotificationActionReceiver.ACTION_COPY_TEXT
-				putExtra(NotificationActionReceiver.EXTRA_COPY_TEXT, stringCopyValue)
-			}
-			val piCopy = PendingIntent.getBroadcast(
+			val piTap = PendingIntent.getActivity(
 				objContext,
-				intNotifId + 1,
-				intentCopy,
+				intNotifId,
+				intentTap,
 				PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 			)
-			objBuilder.addAction(0, "Copy", piCopy)
-		}
 
-		NotificationManagerCompat.from(objContext).notify(intNotifId, objBuilder.build())
+			val objBuilder = NotificationCompat.Builder(objContext, stringChannelId)
+				.setSmallIcon(R.drawable.ic_notification)
+				.setContentTitle(stringTitle.ifBlank { "Triggered Actions" })
+				.setContentText(stringMessage)
+				.setStyle(NotificationCompat.BigTextStyle().bigText(stringMessage))
+				.setContentIntent(piTap)
+				.setAutoCancel(true)
+				.setPriority(if (boolHighPriority) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+
+			if (stringCopyValue.isNotBlank()) {
+				val intentCopy = Intent(objContext, NotificationActionReceiver::class.java).apply {
+					action = NotificationActionReceiver.ACTION_COPY_TEXT
+					putExtra(NotificationActionReceiver.EXTRA_COPY_TEXT, stringCopyValue)
+				}
+				val piCopy = PendingIntent.getBroadcast(
+					objContext,
+					intNotifId + 1,
+					intentCopy,
+					PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+				)
+				objBuilder.addAction(0, "Copy", piCopy)
+			}
+
+			NotificationManagerCompat.from(objContext).notify(intNotifId, objBuilder.build())
+		} catch (objException: Exception) {
+			Log.w(
+				TAG,
+				"[ActionNotificationHelper] Error posting user notification - ${objException.javaClass.simpleName}: ${objException.message}"
+			)
+		}
+	}
+
+	/**
+	 * Posts or updates an ongoing ShareX upload progress notification. Safely no-ops if the user
+	 * has blocked notifications or denied `POST_NOTIFICATIONS`, ensuring uploads never fail to start.
+	 *
+	 * @param objContext Android context.
+	 * @param intNotificationId Notification ID from [allocateUploadStatusNotificationId].
+	 * @param stringProfileName Display name of the ShareX uploader profile.
+	 * @param stringTargetLabel Filename or payload label being uploaded.
+	 * @param intPercent Upload progress percentage (`0..100`), or `-1` for indeterminate progress.
+	 */
+	@SuppressLint("MissingPermission")
+	fun postShareXUploadProgressNotification(
+		objContext: Context,
+		intNotificationId: Int,
+		stringProfileName: String,
+		stringTargetLabel: String,
+		intPercent: Int = -1
+	) {
+		if (!canPostNotifications(objContext)) return
+		try {
+			ensureChannelsCreated(objContext)
+			val stringSafeProfile = stringProfileName.ifBlank { "ShareX" }
+			val stringSafeTarget = stringTargetLabel.ifBlank { "payload" }
+			val boolIndeterminate = intPercent !in 0..100
+			val stringStatusText = if (boolIndeterminate) {
+				"Uploading $stringSafeTarget..."
+			} else {
+				"Uploading $stringSafeTarget ($intPercent%)"
+			}
+
+			val objBuilder = NotificationCompat.Builder(objContext, CHANNEL_EXECUTION_ID)
+				.setSmallIcon(R.drawable.ic_notification)
+				.setContentTitle("Uploading to $stringSafeProfile")
+				.setContentText(stringStatusText)
+				.setOngoing(true)
+				.setOnlyAlertOnce(true)
+				.setSilent(true)
+				.setProgress(100, if (boolIndeterminate) 0 else intPercent, boolIndeterminate)
+				.setPriority(NotificationCompat.PRIORITY_LOW)
+
+			NotificationManagerCompat.from(objContext).notify(intNotificationId, objBuilder.build())
+		} catch (objException: Exception) {
+			Log.w(
+				TAG,
+				"[ActionNotificationHelper] Error posting ShareX progress notification - ${objException.javaClass.simpleName}: ${objException.message}"
+			)
+		}
+	}
+
+	/**
+	 * Replaces the ongoing ShareX upload progress notification with the final success or failure status.
+	 * Safely no-ops if the user has blocked notifications or denied `POST_NOTIFICATIONS`.
+	 *
+	 * @param objContext Android context.
+	 * @param intNotificationId Notification ID previously used for progress updates.
+	 * @param stringProfileName Display name of the ShareX uploader profile.
+	 * @param boolSuccess True if the upload succeeded, false on error.
+	 * @param stringDetail Returned upload URL on success, or error summary on failure.
+	 */
+	@SuppressLint("MissingPermission")
+	fun postShareXUploadResultNotification(
+		objContext: Context,
+		intNotificationId: Int,
+		stringProfileName: String,
+		boolSuccess: Boolean,
+		stringDetail: String
+	) {
+		if (!canPostNotifications(objContext)) return
+		try {
+			ensureChannelsCreated(objContext)
+			val stringSafeProfile = stringProfileName.ifBlank { "ShareX" }
+			val stringTitle = if (boolSuccess) {
+				"Uploaded to $stringSafeProfile"
+			} else {
+				"Upload Failed ($stringSafeProfile)"
+			}
+			val stringMessage = stringDetail.ifBlank {
+				if (boolSuccess) "Upload completed." else "Unknown upload error."
+			}
+
+			val intentTap = if (boolSuccess &&
+				(stringDetail.startsWith("http://", ignoreCase = true) || stringDetail.startsWith("https://", ignoreCase = true))
+			) {
+				Intent(Intent.ACTION_VIEW, Uri.parse(stringDetail)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+			} else {
+				Intent(objContext, MainActivity::class.java)
+			}
+			val piTap = PendingIntent.getActivity(
+				objContext,
+				intNotificationId,
+				intentTap,
+				PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+			)
+
+			val objBuilder = NotificationCompat.Builder(objContext, CHANNEL_USER_DEFAULT_ID)
+				.setSmallIcon(R.drawable.ic_notification)
+				.setContentTitle(stringTitle)
+				.setContentText(stringMessage)
+				.setStyle(NotificationCompat.BigTextStyle().bigText(stringMessage))
+				.setContentIntent(piTap)
+				.setOngoing(false)
+				.setAutoCancel(true)
+				.setProgress(0, 0, false)
+				.setPriority(NotificationCompat.PRIORITY_DEFAULT)
+
+			if (boolSuccess && stringDetail.isNotBlank()) {
+				val intentCopy = Intent(objContext, NotificationActionReceiver::class.java).apply {
+					action = NotificationActionReceiver.ACTION_COPY_TEXT
+					putExtra(NotificationActionReceiver.EXTRA_COPY_TEXT, stringDetail)
+				}
+				val piCopy = PendingIntent.getBroadcast(
+					objContext,
+					intNotificationId + 1,
+					intentCopy,
+					PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+				)
+				objBuilder.addAction(0, "Copy", piCopy)
+			}
+
+			NotificationManagerCompat.from(objContext).notify(intNotificationId, objBuilder.build())
+		} catch (objException: Exception) {
+			Log.w(
+				TAG,
+				"[ActionNotificationHelper] Error posting ShareX result notification - ${objException.javaClass.simpleName}: ${objException.message}"
+			)
+		}
 	}
 }

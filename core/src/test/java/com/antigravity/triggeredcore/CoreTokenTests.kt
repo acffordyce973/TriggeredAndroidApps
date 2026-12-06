@@ -301,4 +301,38 @@ class CoreTokenTests {
 		assertTrue(listWallpaperOnly.any { it.stringKey == "morning" && it.enumType == TokenType.TIME })
 		assertTrue(listWallpaperOnly.any { it.stringKey == "home" && it.enumType == TokenType.GEOFENCE })
 	}
+
+	@Test
+	fun testFilterAndRankInstalledAppsPrioritizesLabelOverPackage() {
+		val listApps = listOf(
+			"Calculator" to "com.google.android.calculator",
+			"Calendar" to "com.google.android.calendar",
+			"Firefox" to "org.mozilla.firefox",
+			"Gallery" to "com.sec.android.gallery3d",
+			"Google Play Games" to "com.google.android.play.games",
+			"My Pocket Galaxy" to "com.example.pocketgalaxy",
+			"Navigation Bar" to "com.android.internal.systemui.navbar",
+			"Terraria" to "com.and.games505.TerrariaPaid"
+		)
+
+		// Empty query returns all apps without arbitrary truncation
+		assertEquals(listApps.size, TokenKeyHelper.filterAndRankInstalledApps(listApps, "").size)
+
+		// Searching "g" puts label-prefix matches first (Gallery, Google Play Games), then word-prefix (My Pocket Galaxy),
+		// then label-contains (Navigation Bar), and package-only matches (Calculator, Calendar, Firefox, Terraria) last.
+		val listQueryG = TokenKeyHelper.filterAndRankInstalledApps(listApps, "g").map { it.first }
+		assertEquals("Gallery", listQueryG[0])
+		assertEquals("Google Play Games", listQueryG[1])
+		assertEquals("My Pocket Galaxy", listQueryG[2])
+		assertEquals("Navigation Bar", listQueryG[3])
+		assertTrue(listQueryG.indexOf("Calculator") > listQueryG.indexOf("Navigation Bar"))
+
+		// Refining "g" -> "ga" narrows consistently with Gallery first, then Google Play Games & My Pocket Galaxy,
+		// then Navigation Bar ("naviGAtion"), and package-only Terraria ("games505") last.
+		val listQueryGa = TokenKeyHelper.filterAndRankInstalledApps(listApps, "ga").map { it.first }
+		assertEquals(
+			listOf("Gallery", "Google Play Games", "My Pocket Galaxy", "Navigation Bar", "Terraria"),
+			listQueryGa
+		)
+	}
 }

@@ -27,12 +27,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
@@ -1465,31 +1467,80 @@ fun UserTokenEditDialog(
 										stringExamplePlaceholder = "e.g. Spotify, Xbox, Gmail",
 										modifier = Modifier.fillMaxWidth()
 									)
-									val listFilteredApps = remember(listInstalledApps, stringAppSearchQuery) {
-										val stringQ = stringAppSearchQuery.trim()
-										if (stringQ.isEmpty()) listInstalledApps.take(12)
-										else listInstalledApps.filter { (stringLabel, stringPkg) ->
-											stringLabel.contains(stringQ, ignoreCase = true) ||
-												stringPkg.contains(stringQ, ignoreCase = true)
-										}.take(16)
+									var boolShowAllApps by remember(stringAppSearchQuery) { mutableStateOf(false) }
+									val listMatchedApps = remember(listInstalledApps, stringAppSearchQuery) {
+										TokenKeyHelper.filterAndRankInstalledApps(listInstalledApps, stringAppSearchQuery)
 									}
-									FlowRow(
-										horizontalArrangement = Arrangement.spacedBy(6.dp),
-										verticalArrangement = Arrangement.spacedBy(6.dp)
+									val intDefaultLimit = 48
+									val listVisibleApps = if (boolShowAllApps || listMatchedApps.size <= intDefaultLimit) {
+										listMatchedApps
+									} else {
+										listMatchedApps.take(intDefaultLimit)
+									}
+									val stringSummaryLabel = if (stringAppSearchQuery.trim().isEmpty()) {
+										"Showing ${listVisibleApps.size} of ${listMatchedApps.size} installed apps"
+									} else {
+										"Showing ${listVisibleApps.size} of ${listMatchedApps.size} matching app(s)"
+									}
+									Row(
+										modifier = Modifier.fillMaxWidth(),
+										horizontalArrangement = Arrangement.SpaceBetween,
+										verticalAlignment = Alignment.CenterVertically
 									) {
-										listFilteredApps.forEach { (stringLabel, stringPkg) ->
-											val boolSelected = stringPkg in listItems
-											FilterChip(
-												selected = boolSelected,
-												onClick = {
-													listItems = if (boolSelected) {
-														listItems - stringPkg
-													} else {
-														listItems + stringPkg
+										Text(
+											text = stringSummaryLabel,
+											style = MaterialTheme.typography.labelSmall,
+											color = MaterialTheme.colorScheme.onSurfaceVariant
+										)
+										if (!boolShowAllApps && listMatchedApps.size > intDefaultLimit) {
+											TextButton(
+												onClick = { boolShowAllApps = true },
+												contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+											) {
+												Text("Show All (${listMatchedApps.size})")
+											}
+										}
+									}
+									if (listVisibleApps.isEmpty()) {
+										Text(
+											text = "No installed apps match \"${stringAppSearchQuery.trim()}\".",
+											style = MaterialTheme.typography.bodySmall,
+											color = MaterialTheme.colorScheme.onSurfaceVariant
+										)
+									} else {
+										Surface(
+											shape = RoundedCornerShape(10.dp),
+											tonalElevation = 1.dp,
+											modifier = Modifier
+												.fillMaxWidth()
+												.heightIn(max = 240.dp)
+										) {
+											Box(
+												modifier = Modifier
+													.fillMaxWidth()
+													.verticalScroll(rememberScrollState())
+													.padding(8.dp)
+											) {
+												FlowRow(
+													horizontalArrangement = Arrangement.spacedBy(6.dp),
+													verticalArrangement = Arrangement.spacedBy(6.dp)
+												) {
+													listVisibleApps.forEach { (stringLabel, stringPkg) ->
+														val boolSelected = stringPkg in listItems
+														FilterChip(
+															selected = boolSelected,
+															onClick = {
+																listItems = if (boolSelected) {
+																	listItems - stringPkg
+																} else {
+																	listItems + stringPkg
+																}
+															},
+															label = { Text(stringLabel) }
+														)
 													}
-												},
-												label = { Text(stringLabel) }
-											)
+												}
+											}
 										}
 									}
 								}

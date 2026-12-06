@@ -37,6 +37,7 @@ import com.antigravity.triggeredactions.data.ExportedActivityInfo
 import com.antigravity.triggeredactions.data.InstalledAppInfo
 import com.antigravity.triggeredactions.data.InstalledAppsRepository
 import com.antigravity.triggeredactions.engine.DeviceStateCollector
+import com.antigravity.triggeredcore.model.TokenKeyHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -63,10 +64,15 @@ fun InstalledAppPickerDialog(
 	}
 
 	val listFiltered = remember(listApps, stringQuery) {
-		if (stringQuery.isBlank()) listApps
-		else listApps.filter {
-			it.stringAppLabel.contains(stringQuery, ignoreCase = true) ||
-				it.stringPackageName.contains(stringQuery, ignoreCase = true)
+		val stringQ = stringQuery.trim()
+		if (stringQ.isEmpty()) {
+			listApps
+		} else {
+			val mapByPkg = listApps.associateBy { it.stringPackageName }
+			TokenKeyHelper.filterAndRankInstalledApps(
+				listApps.map { it.stringAppLabel to it.stringPackageName },
+				stringQ
+			).mapNotNull { mapByPkg[it.second] }
 		}
 	}
 

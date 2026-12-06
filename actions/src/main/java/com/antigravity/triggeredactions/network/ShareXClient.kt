@@ -16,11 +16,17 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okio.Buffer
+import okio.BufferedSink
+import okio.ForwardingSink
+import okio.buffer
 
 /**
  * Outcome of uploading text or a file via a ShareX Custom Uploader (.sxcu) profile.
@@ -96,12 +102,14 @@ object ShareXClient {
 	 * @param objProfile Configured [ShareXProfile].
 	 * @param stringTextContent Text content to upload.
 	 * @param stringFileName Virtual filename (e.g., `otp_20261126.txt`).
+	 * @param onProgress Optional callback receiving `(bytesWritten, totalBytes)` during upload.
 	 * @return [ShareXUploadResult] containing the resolved share URL or error detail.
 	 */
 	suspend fun uploadText(
 		objProfile: ShareXProfile,
 		stringTextContent: String,
-		stringFileName: String = "shared_text.txt"
+		stringFileName: String = "shared_text.txt",
+		onProgress: ((Long, Long) -> Unit)? = null
 	): ShareXUploadResult = withContext(Dispatchers.IO) {
 		val stringSafeFileName = stringFileName.trim().ifBlank { "shared_text.txt" }.let {
 			if (it.contains('.')) it else "$it.txt"
@@ -110,7 +118,8 @@ object ShareXClient {
 			objProfile = objProfile,
 			fileSource = null,
 			stringTextPayload = stringTextContent,
-			stringVirtualFileName = stringSafeFileName
+			stringVirtualFileName = stringSafeFileName,
+			onProgress = onProgress
 		)
 	}
 
@@ -119,11 +128,13 @@ object ShareXClient {
 	 *
 	 * @param objProfile Configured [ShareXProfile].
 	 * @param fileTarget Existing readable file on device storage.
+	 * @param onProgress Optional callback receiving `(bytesWritten, totalBytes)` during upload.
 	 * @return [ShareXUploadResult] containing the resolved share URL or error detail.
 	 */
 	suspend fun uploadFile(
 		objProfile: ShareXProfile,
-		fileTarget: File
+		fileTarget: File,
+		onProgress: ((Long, Long) -> Unit)? = null
 	): ShareXUploadResult = withContext(Dispatchers.IO) {
 		if (!fileTarget.exists() || !fileTarget.isFile || !fileTarget.canRead()) {
 			return@withContext ShareXUploadResult(
@@ -136,7 +147,8 @@ object ShareXClient {
 			objProfile = objProfile,
 			fileSource = fileTarget,
 			stringTextPayload = "",
-			stringVirtualFileName = fileTarget.name
+			stringVirtualFileName = fileTarget.name,
+			onProgress = onProgress
 		)
 	}
 
@@ -144,7 +156,8 @@ object ShareXClient {
 		objProfile: ShareXProfile,
 		fileSource: File?,
 		stringTextPayload: String,
-		stringVirtualFileName: String
+		stringVirtualFileName: String,
+		onProgress: ((Long, Long) -> Unit)? = null
 	): ShareXUploadResult {
 		return try {
 			val objBaseHttpUrl = objProfile.stringRequestUrl.trim().toHttpUrlOrNull()
@@ -207,9 +220,15 @@ object ShareXClient {
 				}
 			}
 
+			val objFinalBody: RequestBody = if (onProgress != null) {
+				CountingRequestBody(objRequestBody, onProgress)
+			} else {
+				objRequestBody
+			}
+
 			val objReqBuilder = Request.Builder()
 				.url(objUrlBuilder.build())
-				.method(objProfile.stringRequestMethod.uppercase().ifBlank { "POST" }, objRequestBody)
+				.method(objProfile.stringRequestMethod.uppercase().ifBlank { "POST" }, objFinalBody)
 
 			for ((stringHeaderKey, stringHeaderVal) in objProfile.mapHeaders) {
 				if (stringHeaderKey.isNotBlank()) {
@@ -341,6 +360,59 @@ object ShareXClient {
 			?: return emptyMap()
 		return objSub.entries.associate { (k, v) ->
 			k to ((v as? JsonPrimitive)?.content.orEmpty())
+		}
+	}
+
+	/**
+	 * Wrapping [RequestBody] that reports upload byte progress safely without ever aborting the transfer
+	 * if the listener throws.
+	 */
+	private class CountingRequestBody(
+		private val objDelegate: RequestBody,
+		private val onProgress: (Long, Long) -> Unit
+	) : RequestBody() {
+
+		override fun contentType(): MediaType? = objDelegate.contentType()
+
+		override fun contentLength(): Long = try {
+			objDelegate.contentLength()
+		} catch (objException: Exception) {
+			-1L
+		}
+
+		override fun writeTo(objSink: BufferedSink) {
+			val longTotal = contentLength()
+			var longWritten = 0L
+			var longLastEmitMs = 0L
+			var intLastPercent = -1
+
+			val objCountingSink = object : ForwardingSink(objSink) {
+				override fun write(objSource: Buffer, longByteCount: Long) {
+					super.write(objSource, longByteCount)
+					longWritten += longByteCount
+					val longNow = System.currentTimeMillis()
+					val intPercent = if (longTotal > 0L) {
+						((longWritten * 100L) / longTotal).toInt().coerceIn(0, 100)
+					} else {
+						-1
+					}
+					val boolShouldEmit = (longNow - longLastEmitMs >= 250L) ||
+						(intPercent >= 0 && (intPercent - intLastPercent >= 5 || intPercent == 100))
+					if (boolShouldEmit) {
+						longLastEmitMs = longNow
+						intLastPercent = intPercent
+						try {
+							onProgress(longWritten, longTotal)
+						} catch (_: Exception) {
+							// Never allow progress notification callbacks to interrupt an active upload.
+						}
+					}
+				}
+			}
+
+			val objBuffered = objCountingSink.buffer()
+			objDelegate.writeTo(objBuffered)
+			objBuffered.flush()
 		}
 	}
 }
