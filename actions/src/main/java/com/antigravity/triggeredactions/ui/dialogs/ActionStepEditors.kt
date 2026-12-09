@@ -59,6 +59,7 @@ import com.antigravity.triggeredactions.model.ShareXUploadMode
 import com.antigravity.triggeredactions.model.SmsRecipientMode
 import com.antigravity.triggeredactions.model.SoundProfile
 import com.antigravity.triggeredactions.model.SystemActivityPreset
+import com.antigravity.triggeredactions.model.TokenListWriteOperation
 import com.antigravity.triggeredactions.model.VolumeChannel
 import com.antigravity.triggeredactions.model.WebhookProfile
 
@@ -109,7 +110,8 @@ fun AddActionTypeDialog(
 		"Start App" to { SetAction.StartAppAction() },
 		"Start App Shortcut" to { SetAction.StartAppShortcutAction() },
 		"Start App Activity / OS App Settings" to { SetAction.StartAppActivityAction() },
-		"Wait / Delay (or Wait Until Call Ends)" to { SetAction.WaitDelayAction() }
+		"Wait / Delay (or Wait Until Call Ends)" to { SetAction.WaitDelayAction() },
+		"Set Writable Token Value" to { SetAction.SetTokenAction() }
 	)
 
 	AlertDialog(
@@ -850,6 +852,78 @@ fun ActionStepEditorCard(
 						}
 					)
 				}
+
+				is SetAction.SetTokenAction -> {
+					val listWritableTokens = listAllUserTokens.filter { it.boolIsWritable && it.supportsActionWrite() }
+					val objSelectedToken = listWritableTokens.find {
+						it.stringKey.equals(
+							com.antigravity.triggeredcore.model.TokenKeyHelper.normalizeTokenKey(objAction.stringTokenKey),
+							ignoreCase = true
+						)
+					}
+					Text("Target Writable Token:", style = MaterialTheme.typography.labelMedium)
+					if (listWritableTokens.isEmpty()) {
+						Text(
+							text = "No writable tokens found. Open the Tokens tab, edit a token, and enable 'Writable by Actions' to allow Action Sets to update it.",
+							style = MaterialTheme.typography.bodySmall,
+							color = MaterialTheme.colorScheme.error
+						)
+					} else {
+						FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+							listWritableTokens.forEach { objTok ->
+								val boolSel = objSelectedToken?.stringKey == objTok.stringKey
+								FilterChip(
+									selected = boolSel,
+									onClick = { onUpdate(objAction.copy(stringTokenKey = objTok.stringKey)) },
+									label = { Text("${objTok.stringDisplayName} ({${objTok.stringKey}})") }
+								)
+							}
+						}
+					}
+					if (objSelectedToken?.enumType == com.antigravity.triggeredcore.model.TokenType.LIST) {
+						Text("List Update Mode:", style = MaterialTheme.typography.labelMedium)
+						FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+							TokenListWriteOperation.entries.forEach { enumOp ->
+								FilterChip(
+									selected = objAction.listWriteOperation == enumOp,
+									onClick = { onUpdate(objAction.copy(listWriteOperation = enumOp)) },
+									label = { Text(enumOp.stringLabel, style = MaterialTheme.typography.labelSmall) }
+								)
+							}
+						}
+					}
+					PlaceholderHintTextField(
+						stringValue = objAction.stringValueTemplate,
+						onValueChange = { onUpdate(objAction.copy(stringValueTemplate = it)) },
+						stringLabel = when (objSelectedToken?.enumType) {
+							com.antigravity.triggeredcore.model.TokenType.NUMBER -> "New Numeric Value (supports {tokens})"
+							com.antigravity.triggeredcore.model.TokenType.TIME -> "New Time HH:mm (supports {tokens})"
+							com.antigravity.triggeredcore.model.TokenType.DATE -> "New Date yyyy-MM-dd (supports {tokens})"
+							com.antigravity.triggeredcore.model.TokenType.DATETIME -> "New Date & Time (supports {tokens})"
+							com.antigravity.triggeredcore.model.TokenType.LIST -> "Item(s), comma-separated (supports {tokens})"
+							else -> "New Value (supports {tokens})"
+						},
+						stringExampleHint = when (objSelectedToken?.enumType) {
+							com.antigravity.triggeredcore.model.TokenType.NUMBER -> "e.g. 80 or {device_battery}"
+							com.antigravity.triggeredcore.model.TokenType.TIME -> "e.g. 08:30 or {time}"
+							com.antigravity.triggeredcore.model.TokenType.DATE -> "e.g. {date}"
+							com.antigravity.triggeredcore.model.TokenType.LIST -> "e.g. {trigger_source:name}"
+							else -> "e.g. {trigger_source:name} at {time}"
+						},
+						boolSingleLine = false,
+						intMinLines = 2
+					)
+					val funcInsert: (String) -> Unit = { token ->
+						onUpdate(objAction.copy(stringValueTemplate = objAction.stringValueTemplate + token))
+					}
+					VariableTokenInsertRow(
+						onInsertToken = funcInsert,
+						onOpenTokenGuide = {
+							funcTokenInsertCallback = funcInsert
+							boolShowTokenGuide = true
+						}
+					)
+				}
 			}
 		}
 	}
@@ -916,6 +990,7 @@ private fun VariableTokenInsertRow(
 		"{trigger_title}",
 		"{trigger_text}",
 		"{trigger_source}",
+		"{trigger_source:name}",
 		"{trigger_match}",
 		"{device_battery}",
 		"{device_charging}",

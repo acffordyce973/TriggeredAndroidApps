@@ -100,7 +100,15 @@ object ActionExecutor {
 		} else {
 			objEventContext.mapCustomTokens
 		}
+		val stringResolvedSourceName = objEventContext.stringTriggerSourceName.ifBlank {
+			resolveInstalledAppName(objContext, objEventContext.stringTriggerSource)
+		}
+		val stringResolvedForegroundAppName = objEventContext.stringForegroundAppName.ifBlank {
+			resolveInstalledAppName(objContext, objEventContext.stringForegroundPackage)
+		}
 		val objEnrichedContext = objEventContext.copy(
+			stringTriggerSourceName = stringResolvedSourceName,
+			stringForegroundAppName = stringResolvedForegroundAppName,
 			stringAppName = stringAppLabel,
 			stringAppVersion = stringAppVer,
 			mapCustomTokens = mapResolvedCustom
@@ -120,6 +128,7 @@ object ActionExecutor {
 				is SetAction.StartAppShortcutAction -> executeStartShortcut(objContext, objAction, objEnrichedContext)
 				is SetAction.StartAppActivityAction -> executeStartActivity(objContext, objAction, objEnrichedContext, stringSetName, stringSetDescription)
 				is SetAction.WaitDelayAction -> executeInlineWait(objContext, objAction, objEnrichedContext)
+				is SetAction.SetTokenAction -> executeSetToken(objContext, objAction, objEnrichedContext, stringSetName, stringSetDescription)
 			}
 		} catch (objException: Exception) {
 			Log.e(
@@ -1046,6 +1055,57 @@ object ActionExecutor {
 			"Waited ${intSecs}s"
 		}
 		return ActionStepOutcome(true, stringSummary, objEventContext)
+	}
+
+	private suspend fun executeSetToken(
+		objContext: Context,
+		objAction: SetAction.SetTokenAction,
+		objEventContext: TriggerEventContext,
+		stringSetName: String,
+		stringSetDescription: String
+	): ActionStepOutcome {
+		val stringRenderedValue = ContextTemplateEngine.renderTemplate(
+			stringTemplate = objAction.stringValueTemplate,
+			objContext = objEventContext,
+			stringSetName = stringSetName,
+			stringSetDescription = stringSetDescription
+		)
+		val objRepo = ActionsRepository.getInstance(objContext)
+		val (boolOk, stringSummary) = objRepo.updateWritableTokenValue(
+			stringTokenKeyOrRef = objAction.stringTokenKey,
+			stringRenderedValue = stringRenderedValue,
+			listWriteOperation = objAction.listWriteOperation
+		)
+		val objRefreshedCtx = if (boolOk) {
+			objEventContext.copy(
+				mapCustomTokens = TokenKeyHelper.resolveTokenMap(objRepo.flowUserTokens.value)
+			)
+		} else {
+			objEventContext
+		}
+		return ActionStepOutcome(
+			boolSuccess = boolOk,
+			stringStepSummary = stringSummary,
+			objUpdatedContext = objRefreshedCtx
+		)
+	}
+
+	/**
+	 * Resolves an installed Android package name to its user-facing application label, returning
+	 * empty string if [stringCandidatePackage] is blank or does not correspond to an installed package.
+	 *
+	 * @param objContext Android context.
+	 * @param stringCandidatePackage Potential Android package name (e.g. `com.whatsapp`).
+	 * @return Human-readable app display name (e.g. `WhatsApp`), or empty string if not a package.
+	 */
+	fun resolveInstalledAppName(objContext: Context, stringCandidatePackage: String): String {
+		val stringTrimmed = stringCandidatePackage.trim()
+		if (stringTrimmed.isEmpty() || !stringTrimmed.contains('.')) return ""
+		return runCatching {
+			val objPm = objContext.packageManager
+			val objInfo = objPm.getApplicationInfo(stringTrimmed, 0)
+			objPm.getApplicationLabel(objInfo).toString().trim()
+		}.getOrDefault("")
 	}
 
 	/**

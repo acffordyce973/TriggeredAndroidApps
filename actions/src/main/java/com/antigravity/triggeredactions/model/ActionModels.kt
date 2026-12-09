@@ -866,6 +866,25 @@ sealed interface SetAction {
 		val boolWaitUntilCallEndsFirst: Boolean = false,
 		val intMaxCallWaitSeconds: Int = 120
 	) : SetAction
+
+	@Serializable
+	@SerialName("set_token")
+	data class SetTokenAction(
+		override val stringId: String = UUID.randomUUID().toString(),
+		val stringTokenKey: String = "",
+		val stringValueTemplate: String = "",
+		val listWriteOperation: TokenListWriteOperation = TokenListWriteOperation.REPLACE
+	) : SetAction
+}
+
+/**
+ * How [SetAction.SetTokenAction] updates a [com.antigravity.triggeredcore.model.TokenType.LIST] token.
+ */
+@Serializable
+enum class TokenListWriteOperation(val stringLabel: String) {
+	REPLACE("Replace List"),
+	APPEND("Add Item(s)"),
+	REMOVE("Remove Item(s)")
 }
 
 
@@ -946,6 +965,7 @@ data class TriggerEventContext(
 	val stringTriggerTitle: String = "",
 	val stringTriggerText: String = "",
 	val stringTriggerSource: String = "",
+	val stringTriggerSourceName: String = "",
 	val stringMatchedValue: String = "",
 	val listRegexGroups: List<String> = emptyList(),
 	val stringCallerOrSenderNumber: String = "",
@@ -960,6 +980,7 @@ data class TriggerEventContext(
 	val stringDeviceBluetooth: String = "",
 	val stringDeviceLocation: String = "",
 	val stringForegroundPackage: String = "",
+	val stringForegroundAppName: String = "",
 	val stringDeviceDnd: String = "",
 	val stringLastUploadUrl: String = "",
 	val stringAppName: String = "Triggered Device Actions",

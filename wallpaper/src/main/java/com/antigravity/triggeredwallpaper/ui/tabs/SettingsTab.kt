@@ -12,34 +12,25 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import android.location.Location
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddLocation
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -52,13 +43,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -72,42 +62,40 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.antigravity.triggeredwallpaper.engine.DeviceStateManager
 import com.antigravity.triggeredwallpaper.model.AppSettings
 import com.antigravity.triggeredwallpaper.model.GeofenceArea
 import com.antigravity.triggeredwallpaper.model.OverlayPosition
 import com.antigravity.triggeredwallpaper.model.formatBackupFilename
 import com.antigravity.triggeredwallpaper.notification.WallpaperNotificationManager
-import com.antigravity.triggeredwallpaper.ui.dialogs.GeofenceEditDialog
 import java.io.File
 
+/**
+ * Settings tab for Triggered Live Wallpaper matching the unified 4-section layout:
+ * 1. Permissions & System Access (un-granted on top, granted collapsed)
+ * 2. Tokens & Variables shortcut card
+ * 3. Backup & Restore
+ * 4. App Settings (Wallpaper Preferences)
+ */
 @Composable
 fun SettingsTab(
 	objSettings: AppSettings,
 	listGeofences: List<GeofenceArea>,
+	intUserTokenCount: Int = 0,
 	onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
-	onSaveGeofence: (GeofenceArea) -> Unit,
-	onDeleteGeofence: (String) -> Unit,
 	onExportConfig: ((File?) -> Unit) -> Unit = {},
 	onImportConfig: (String, (Boolean) -> Unit) -> Unit = { _, _ -> },
-	onImportExternalGeofences: (String, (Int) -> Unit) -> Unit = { _, _ -> }
+	onImportExternalGeofences: (String, (Int) -> Unit) -> Unit = { _, _ -> },
+	onJumpToTokensTab: () -> Unit = {}
 ) {
 	val context = LocalContext.current
 	val lifecycleOwner = LocalLifecycleOwner.current
-	var objDeviceState by remember {
-		mutableStateOf(DeviceStateManager.getDeviceState(context))
-	}
-	val flowLocation by DeviceStateManager.flowLocation.collectAsStateWithLifecycle()
-
-	LaunchedEffect(flowLocation) {
-		objDeviceState = DeviceStateManager.getDeviceState(context)
-	}
+	var intPermRefreshTick by remember { mutableIntStateOf(0) }
+	var boolExpandGrantedPerms by remember { mutableStateOf(false) }
 
 	DisposableEffect(lifecycleOwner) {
 		val observer = LifecycleEventObserver { _, event ->
 			if (event == Lifecycle.Event.ON_RESUME) {
-				objDeviceState = DeviceStateManager.getDeviceState(context)
+				intPermRefreshTick++
 			}
 		}
 		lifecycleOwner.lifecycle.addObserver(observer)
@@ -116,53 +104,18 @@ fun SettingsTab(
 		}
 	}
 
-	var boolShowGeofenceDialog by remember { mutableStateOf(false) }
-	var objEditingGeofence by remember { mutableStateOf<GeofenceArea?>(null) }
-
-	val boolHasAllFilesAccess = remember {
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-			Environment.isExternalStorageManager()
-		} else {
-			true
-		}
-	}
-
-	var boolFineLocationGranted by remember {
-		mutableStateOf(
-			context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-				context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-		)
-	}
-
-	var boolBackgroundLocationGranted by remember {
-		mutableStateOf(
-			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-				context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
-			} else {
-				true
-			}
-		)
-	}
-
 	val backgroundLocationLauncher = rememberLauncherForActivityResult(
 		contract = ActivityResultContracts.RequestPermission()
-	) { boolGranted ->
-		boolBackgroundLocationGranted = boolGranted || (
-			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-				context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
-			} else true
-		)
-	}
+	) { intPermRefreshTick++ }
 
 	val locationPermissionLauncher = rememberLauncherForActivityResult(
 		contract = ActivityResultContracts.RequestMultiplePermissions()
 	) { mapResults ->
 		val boolGranted = mapResults[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
 			mapResults[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-		boolFineLocationGranted = boolGranted
+		intPermRefreshTick++
 		if (boolGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
 			val boolHasBg = context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
-			boolBackgroundLocationGranted = boolHasBg
 			if (!boolHasBg) {
 				backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
 			}
@@ -200,29 +153,201 @@ fun SettingsTab(
 				if (!stringContent.isNullOrBlank()) {
 					onImportExternalGeofences(stringContent) { intCount ->
 						val stringMsg = if (intCount >= 0) {
-							"Imported $intCount geofence(s)!"
+							"Imported $intCount token(s)!"
 						} else {
-							"Could not parse geofences from JSON."
+							"Could not parse tokens from JSON."
 						}
 						Toast.makeText(context, stringMsg, Toast.LENGTH_SHORT).show()
 					}
 				}
 			} catch (e: Exception) {
-				Toast.makeText(context, "Error importing geofences: ${e.message}", Toast.LENGTH_LONG).show()
+				Toast.makeText(context, "Error importing tokens: ${e.message}", Toast.LENGTH_LONG).show()
 			}
 		}
 	}
+
+	// Live permission flags refreshed on ON_RESUME and after runtime prompts
+	val boolHasAllFilesAccess = remember(intPermRefreshTick) {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+			Environment.isExternalStorageManager()
+		} else {
+			true
+		}
+	}
+	val boolIgnoringOptimizations = remember(intPermRefreshTick) {
+		val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+		powerManager?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+	}
+	val boolFineLocationGranted = remember(intPermRefreshTick) {
+		context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+			context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+	}
+	val boolBackgroundLocationGranted = remember(intPermRefreshTick) {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+			context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+		} else {
+			true
+		}
+	}
+	val boolAllLocationGranted = boolFineLocationGranted && boolBackgroundLocationGranted
+
+	val listAllPermissions = listOf(
+		WallpaperPermissionItem(
+			stringKey = "all_files",
+			stringTitle = "All Files Access (Direct Storage)",
+			stringDescription = "Grants direct filesystem access so wallpapers load smoothly without Storage Access Framework (SAF) prompts.",
+			boolGranted = boolHasAllFilesAccess,
+			stringButtonText = "Grant All Files Access",
+			onGrantClick = {
+				try {
+					if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+						val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+							data = Uri.parse("package:${context.packageName}")
+						}
+						context.startActivity(intent)
+					}
+				} catch (e: Exception) {
+					context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+				}
+			}
+		),
+		WallpaperPermissionItem(
+			stringKey = "battery",
+			stringTitle = "Unrestricted Background Mode (Battery Optimization)",
+			stringDescription = "Allows scheduled and contextual wallpaper changes to run reliably during deep sleep and Doze mode.",
+			boolGranted = boolIgnoringOptimizations,
+			stringButtonText = "Disable Battery Optimization",
+			onGrantClick = {
+				try {
+					val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+						data = Uri.parse("package:${context.packageName}")
+					}
+					context.startActivity(intent)
+				} catch (e: Exception) {
+					context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+				}
+			}
+		),
+		WallpaperPermissionItem(
+			stringKey = "location",
+			stringTitle = "Background Location ('Allow all the time')",
+			stringDescription = if (boolFineLocationGranted && !boolBackgroundLocationGranted) {
+				"Foreground location is granted. Select 'Allow all the time' so geofences trigger wallpapers while your screen is locked."
+			} else {
+				"Required for geofence triggers and conditions to detect entering or leaving saved locations."
+			},
+			boolGranted = boolAllLocationGranted,
+			stringButtonText = if (!boolFineLocationGranted) "Grant Location Access" else "Request 'Allow all the time'",
+			onGrantClick = {
+				if (!boolFineLocationGranted) {
+					locationPermissionLauncher.launch(
+						arrayOf(
+							Manifest.permission.ACCESS_FINE_LOCATION,
+							Manifest.permission.ACCESS_COARSE_LOCATION
+						)
+					)
+				} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+					backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+				}
+			}
+		)
+	)
+	val listPendingPerms = listAllPermissions.filter { !it.boolGranted }
+	val listGrantedPerms = listAllPermissions.filter { it.boolGranted }
 
 	LazyColumn(
 		modifier = Modifier
 			.fillMaxSize()
 			.padding(16.dp),
-		verticalArrangement = Arrangement.spacedBy(16.dp)
+		verticalArrangement = Arrangement.spacedBy(14.dp)
 	) {
-		// 1. All Files Access Storage Permission Section (No SAF)
+		// 1. Permissions & System Access (Un-granted on top, Granted collapsed below)
 		item {
 			Text(
-				text = "Storage & Files Access",
+				text = "Permissions & System Access",
+				style = MaterialTheme.typography.titleMedium,
+				fontWeight = FontWeight.Bold
+			)
+		}
+
+		items(listPendingPerms, key = { "pending_${it.stringKey}" }) { objPerm ->
+			WallpaperPermissionCard(
+				stringTitle = objPerm.stringTitle,
+				stringDescription = objPerm.stringDescription,
+				boolGranted = false,
+				stringButtonText = objPerm.stringButtonText,
+				onGrantClick = objPerm.onGrantClick
+			)
+		}
+
+		if (listGrantedPerms.isNotEmpty()) {
+			item {
+				val stringHeaderTitle = if (listPendingPerms.isEmpty()) {
+					"All Permissions Granted (${listGrantedPerms.size})"
+				} else {
+					"Granted Permissions (${listGrantedPerms.size})"
+				}
+				Card(
+					modifier = Modifier
+						.fillMaxWidth()
+						.clickable { boolExpandGrantedPerms = !boolExpandGrantedPerms },
+					colors = CardDefaults.cardColors(containerColor = Color(0xFF1B3D2F))
+				) {
+					Row(
+						modifier = Modifier
+							.fillMaxWidth()
+							.padding(horizontal = 14.dp, vertical = 12.dp),
+						horizontalArrangement = Arrangement.SpaceBetween,
+						verticalAlignment = Alignment.CenterVertically
+					) {
+						Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+							Icon(
+								imageVector = Icons.Default.CheckCircle,
+								contentDescription = null,
+								tint = Color(0xFF4CAF50),
+								modifier = Modifier.size(22.dp)
+							)
+							Spacer(modifier = Modifier.width(8.dp))
+							Column {
+								Text(
+									text = stringHeaderTitle,
+									style = MaterialTheme.typography.titleSmall,
+									fontWeight = FontWeight.Bold,
+									color = Color.White
+								)
+								Text(
+									text = if (boolExpandGrantedPerms) "Tap to collapse" else "Tap to view granted permissions",
+									style = MaterialTheme.typography.bodySmall,
+									color = Color(0xFFB5E4CC)
+								)
+							}
+						}
+						Icon(
+							imageVector = if (boolExpandGrantedPerms) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+							contentDescription = if (boolExpandGrantedPerms) "Collapse" else "Expand",
+							tint = Color.White
+						)
+					}
+				}
+			}
+
+			if (boolExpandGrantedPerms) {
+				items(listGrantedPerms, key = { "granted_${it.stringKey}" }) { objPerm ->
+					WallpaperPermissionCard(
+						stringTitle = objPerm.stringTitle,
+						stringDescription = objPerm.stringDescription,
+						boolGranted = true,
+						stringButtonText = objPerm.stringButtonText,
+						onGrantClick = objPerm.onGrantClick
+					)
+				}
+			}
+		}
+
+		// 2. Tokens & Variables Shortcut Card
+		item {
+			Text(
+				text = "Tokens & Variables",
 				style = MaterialTheme.typography.titleMedium,
 				fontWeight = FontWeight.Bold
 			)
@@ -231,67 +356,36 @@ fun SettingsTab(
 		item {
 			Card(
 				modifier = Modifier.fillMaxWidth(),
-				colors = CardDefaults.cardColors(
-					containerColor = if (boolHasAllFilesAccess) Color(0xFF1B3D2F) else MaterialTheme.colorScheme.errorContainer
-				)
+				colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f))
 			) {
 				Column(
-					modifier = Modifier
-						.fillMaxWidth()
-						.padding(16.dp),
+					modifier = Modifier.padding(16.dp),
 					verticalArrangement = Arrangement.spacedBy(8.dp)
 				) {
-					Row(verticalAlignment = Alignment.CenterVertically) {
-						Icon(
-							imageVector = if (boolHasAllFilesAccess) Icons.Default.CheckCircle else Icons.Default.Warning,
-							contentDescription = null,
-							tint = if (boolHasAllFilesAccess) Color(0xFF4CAF50) else MaterialTheme.colorScheme.error,
-							modifier = Modifier.size(24.dp)
-						)
-						Spacer(modifier = Modifier.width(8.dp))
-						Text(
-							text = if (boolHasAllFilesAccess) "All Files Access Granted (Direct Storage)" else "All Files Access Required",
-							style = MaterialTheme.typography.titleSmall,
-							fontWeight = FontWeight.Bold,
-							color = if (boolHasAllFilesAccess) Color.White else MaterialTheme.colorScheme.onErrorContainer
-						)
-					}
 					Text(
-						text = if (boolHasAllFilesAccess)
-							"The app has direct filesystem access without Storage Access Framework (SAF) prompts or performance limits."
-						else
-							"Grant All Files Access so the app can browse and load wallpapers directly from storage without SAF prompts.",
-						style = MaterialTheme.typography.bodySmall,
-						color = if (boolHasAllFilesAccess) Color(0xFFB5E4CC) else MaterialTheme.colorScheme.onErrorContainer
+						text = "Geofences, Times, Folders & Custom Tokens",
+						style = MaterialTheme.typography.titleSmall,
+						fontWeight = FontWeight.Bold
 					)
-					if (!boolHasAllFilesAccess) {
-						Button(
-							onClick = {
-								try {
-									if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-										val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-											data = Uri.parse("package:${context.packageName}")
-										}
-										context.startActivity(intent)
-									}
-								} catch (e: Exception) {
-									val fallbackIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-									context.startActivity(fallbackIntent)
-								}
-							},
-							modifier = Modifier.fillMaxWidth()
-						) {
-							Text("Grant All Files Access")
-						}
+					Text(
+						text = "Manage all geofence locations, time/date tokens, folder groups, and per-device variables in the dedicated Tokens tab (${listGeofences.size} geofence(s), $intUserTokenCount total token(s)).",
+						style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSecondaryContainer
+					)
+					Button(
+						onClick = onJumpToTokensTab,
+						modifier = Modifier.fillMaxWidth()
+					) {
+						Text("Open Tokens Tab")
 					}
 				}
 			}
 		}
 
-		// 2. Configuration Backup & Restore (Export / Import)
+		// 3. Backup & Restore
 		item {
 			Text(
-				text = "Configuration Backup & Sharing",
+				text = "Backup & Restore",
 				style = MaterialTheme.typography.titleMedium,
 				fontWeight = FontWeight.Bold
 			)
@@ -306,20 +400,19 @@ fun SettingsTab(
 					modifier = Modifier
 						.fillMaxWidth()
 						.padding(16.dp),
-					verticalArrangement = Arrangement.spacedBy(12.dp)
+					verticalArrangement = Arrangement.spacedBy(10.dp)
 				) {
 					Text(
-						text = "Export your sets, rules, geofences, and preferences to a JSON backup file to share across your devices or keep safe.",
+						text = "Export your sets, rules, tokens, geofences, and preferences to a JSON backup file to share across devices.",
 						style = MaterialTheme.typography.bodySmall,
 						color = MaterialTheme.colorScheme.onSurfaceVariant
 					)
-					// Backup Filename Template
 					OutlinedTextField(
 						value = objSettings.stringBackupFilenameTemplate,
 						onValueChange = { stringNewVal ->
 							onUpdateSettings { it.copy(stringBackupFilenameTemplate = stringNewVal) }
 						},
-						label = { Text("Backup Filename") },
+						label = { Text("Backup Filename Template") },
 						placeholder = { Text("TriggeredWallpaper or Config_{yyyyMMdd_HHmmss}") },
 						singleLine = true,
 						modifier = Modifier.fillMaxWidth()
@@ -330,12 +423,6 @@ fun SettingsTab(
 						color = MaterialTheme.colorScheme.primary,
 						fontWeight = FontWeight.SemiBold
 					)
-					Text(
-						text = "Placeholders: {date}, {time}, {datetime}, or date pattern {yyyyMMdd}. Saved as .json automatically.",
-						style = MaterialTheme.typography.bodySmall,
-						color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-					)
-
 					Row(
 						modifier = Modifier.fillMaxWidth(),
 						horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -345,7 +432,6 @@ fun SettingsTab(
 								onExportConfig { fileExported ->
 									if (fileExported != null && fileExported.exists()) {
 										Toast.makeText(context, "Saved to Downloads: ${fileExported.name}", Toast.LENGTH_SHORT).show()
-										// Launch share sheet
 										try {
 											val uriFile = FileProvider.getUriForFile(
 												context,
@@ -370,25 +456,21 @@ fun SettingsTab(
 						) {
 							Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
 							Spacer(modifier = Modifier.width(6.dp))
-							Text("Export Config")
+							Text("Export")
 						}
 
 						OutlinedButton(
-							onClick = {
-								importFileLauncher.launch("application/json")
-							},
+							onClick = { importFileLauncher.launch("application/json") },
 							modifier = Modifier.weight(1f)
 						) {
 							Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
 							Spacer(modifier = Modifier.width(6.dp))
-							Text("Import Config")
+							Text("Import")
 						}
 					}
 
 					OutlinedButton(
-						onClick = {
-							importExternalGeofencesLauncher.launch("application/json")
-						},
+						onClick = { importExternalGeofencesLauncher.launch("application/json") },
 						modifier = Modifier.fillMaxWidth()
 					) {
 						Text("Import from Triggered Actions JSON")
@@ -397,10 +479,10 @@ fun SettingsTab(
 			}
 		}
 
-		// 3. Wallpaper Preferences Section
+		// 4. App Settings (Wallpaper Preferences)
 		item {
 			Text(
-				text = "Wallpaper Preferences",
+				text = "App Settings",
 				style = MaterialTheme.typography.titleMedium,
 				fontWeight = FontWeight.Bold
 			)
@@ -649,344 +731,63 @@ fun SettingsTab(
 				}
 			}
 		}
-
-		// 4. Background Execution & Battery Optimization Section
-		item {
-			Text(
-				text = "Background Execution",
-				style = MaterialTheme.typography.titleMedium,
-				fontWeight = FontWeight.Bold
-			)
-		}
-
-		item {
-			val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-			val boolIgnoringOptimizations = powerManager?.isIgnoringBatteryOptimizations(context.packageName) ?: false
-
-			Card(
-				modifier = Modifier.fillMaxWidth(),
-				colors = CardDefaults.cardColors(
-					containerColor = if (boolIgnoringOptimizations) Color(0xFF1B3D2F) else MaterialTheme.colorScheme.surfaceVariant
-				)
-			) {
-				Column(
-					modifier = Modifier
-						.fillMaxWidth()
-						.padding(16.dp),
-					verticalArrangement = Arrangement.spacedBy(10.dp)
-				) {
-					Text(
-						text = if (boolIgnoringOptimizations) "Unrestricted Background Mode Active" else "Battery Optimization Active",
-						style = MaterialTheme.typography.titleSmall,
-						fontWeight = FontWeight.Bold,
-						color = if (boolIgnoringOptimizations) Color.White else MaterialTheme.colorScheme.onSurface
-					)
-					Text(
-						text = if (boolIgnoringOptimizations)
-							"The app is allowed to wake up the device on schedule to change wallpapers during deep sleep and Doze mode."
-						else
-							"Android or OEM battery managers may delay or freeze background wallpaper changes when the screen is off. Disable battery optimization to guarantee on-time changes.",
-						style = MaterialTheme.typography.bodySmall,
-						color = if (boolIgnoringOptimizations) Color(0xFFB5E4CC) else MaterialTheme.colorScheme.onSurfaceVariant
-					)
-
-					if (!boolIgnoringOptimizations) {
-						Button(
-							onClick = {
-								try {
-									val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-										data = Uri.parse("package:${context.packageName}")
-									}
-									context.startActivity(intent)
-								} catch (e: Exception) {
-									val fallbackIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-									context.startActivity(fallbackIntent)
-								}
-							},
-							modifier = Modifier.fillMaxWidth()
-						) {
-							Icon(Icons.Default.Bolt, contentDescription = null, modifier = Modifier.size(18.dp))
-							Spacer(modifier = Modifier.width(6.dp))
-							Text("Disable Battery Optimization")
-						}
-					}
-				}
-			}
-		}
-
-		// 5. Location & Geofencing Permissions Section
-		item {
-			Text(
-				text = "Location & Geofencing Permissions",
-				style = MaterialTheme.typography.titleMedium,
-				fontWeight = FontWeight.Bold
-			)
-		}
-
-		item {
-			val boolAllLocationGranted = boolFineLocationGranted && boolBackgroundLocationGranted
-			Card(
-				modifier = Modifier.fillMaxWidth(),
-				colors = CardDefaults.cardColors(
-					containerColor = if (boolAllLocationGranted) Color(0xFF1B3D2F) else MaterialTheme.colorScheme.surfaceVariant
-				)
-			) {
-				Column(
-					modifier = Modifier
-						.fillMaxWidth()
-						.padding(16.dp),
-					verticalArrangement = Arrangement.spacedBy(10.dp)
-				) {
-					Row(verticalAlignment = Alignment.CenterVertically) {
-						Icon(
-							imageVector = if (boolAllLocationGranted) Icons.Default.CheckCircle else Icons.Default.LocationOn,
-							contentDescription = null,
-							tint = if (boolAllLocationGranted) Color(0xFF4CAF50) else MaterialTheme.colorScheme.primary,
-							modifier = Modifier.size(24.dp)
-						)
-						Spacer(modifier = Modifier.width(8.dp))
-						Text(
-							text = if (boolAllLocationGranted)
-								"Background Location Active ('Allow all the time')"
-							else if (boolFineLocationGranted)
-								"Foreground Location Only (App in use)"
-							else
-								"Location Access Required",
-							style = MaterialTheme.typography.titleSmall,
-							fontWeight = FontWeight.Bold,
-							color = if (boolAllLocationGranted) Color.White else MaterialTheme.colorScheme.onSurface
-						)
-					}
-					Text(
-						text = if (boolAllLocationGranted)
-							"The app can monitor geofences and automatically trigger wallpaper changes when arriving or leaving locations even while your screen is locked."
-						else if (boolFineLocationGranted)
-							"Location is only granted while using the app. For wallpapers to trigger automatically when your screen is off or in the background, select 'Allow all the time' in Settings."
-						else
-							"Location access is required for geofence triggers to detect when you enter or leave locations (like Home or Work).",
-						style = MaterialTheme.typography.bodySmall,
-						color = if (boolAllLocationGranted) Color(0xFFB5E4CC) else MaterialTheme.colorScheme.onSurfaceVariant
-					)
-
-					if (!boolFineLocationGranted) {
-						Button(
-							onClick = {
-								locationPermissionLauncher.launch(
-									arrayOf(
-										Manifest.permission.ACCESS_FINE_LOCATION,
-										Manifest.permission.ACCESS_COARSE_LOCATION
-									)
-								)
-							},
-							modifier = Modifier.fillMaxWidth()
-						) {
-							Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp))
-							Spacer(modifier = Modifier.width(6.dp))
-							Text("Grant Location Access")
-						}
-					} else if (!boolBackgroundLocationGranted) {
-						Row(
-							modifier = Modifier.fillMaxWidth(),
-							horizontalArrangement = Arrangement.spacedBy(8.dp)
-						) {
-							Button(
-								onClick = {
-									if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-										backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-									}
-								},
-								modifier = Modifier.weight(1f)
-							) {
-								Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
-								Spacer(modifier = Modifier.width(6.dp))
-								Text("Request 'Allow all the time'")
-							}
-
-							OutlinedButton(
-								onClick = {
-									try {
-										val intentSettings = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-											data = Uri.parse("package:${context.packageName}")
-										}
-										context.startActivity(intentSettings)
-									} catch (e: Exception) {
-										e.printStackTrace()
-									}
-								},
-								modifier = Modifier.weight(1f)
-							) {
-								Text("Open App Settings")
-							}
-						}
-					}
-				}
-			}
-		}
-
-		// 6. Geofence Locations Section
-		item {
-			Row(
-				modifier = Modifier.fillMaxWidth(),
-				horizontalArrangement = Arrangement.SpaceBetween,
-				verticalAlignment = Alignment.CenterVertically
-			) {
-				Text(
-					text = "Geofence Locations",
-					style = MaterialTheme.typography.titleMedium,
-					fontWeight = FontWeight.Bold
-				)
-				Button(
-					onClick = {
-						objEditingGeofence = null
-						boolShowGeofenceDialog = true
-					}
-				) {
-					Icon(Icons.Default.AddLocation, contentDescription = null, modifier = Modifier.size(16.dp))
-					Spacer(modifier = Modifier.width(4.dp))
-					Text("Add Location")
-				}
-			}
-		}
-
-		if (listGeofences.isEmpty()) {
-			item {
-				Card(
-					modifier = Modifier.fillMaxWidth(),
-					colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-				) {
-					Text(
-						text = "No geofence locations defined yet. Add locations like 'Home' or 'Work' to trigger folder sets when entering or leaving them.",
-						style = MaterialTheme.typography.bodySmall,
-						modifier = Modifier.padding(16.dp)
-					)
-				}
-			}
-		} else {
-			items(listGeofences, key = { it.stringId }) { objGeo ->
-				val curLat = objDeviceState.doubleLatitude
-				val curLng = objDeviceState.doubleLongitude
-				val floatDistanceMeters = remember(objGeo, curLat, curLng) {
-					if (curLat != null && curLng != null) {
-						val arrayDistances = FloatArray(1)
-						Location.distanceBetween(curLat, curLng, objGeo.doubleLatitude, objGeo.doubleLongitude, arrayDistances)
-						arrayDistances[0]
-					} else {
-						null
-					}
-				}
-				val boolIsInside = floatDistanceMeters != null && floatDistanceMeters <= objGeo.floatRadiusMeters
-				val boolIsDark = isSystemInDarkTheme()
-
-				val cardColor = if (boolIsInside) {
-					if (boolIsDark) Color(0xFF1B4D2E) else Color(0xFFD4EDDA)
-				} else {
-					MaterialTheme.colorScheme.surfaceVariant
-				}
-				val cardBorder = if (boolIsInside) {
-					BorderStroke(1.5.dp, if (boolIsDark) Color(0xFF388E3C) else Color(0xFF81C784))
-				} else {
-					null
-				}
-				val titleColor = if (boolIsInside) {
-					if (boolIsDark) Color(0xFFA5D6A7) else Color(0xFF155724)
-				} else {
-					MaterialTheme.colorScheme.onSurface
-				}
-				val subtitleColor = if (boolIsInside) {
-					if (boolIsDark) Color(0xFFC8E6C9).copy(alpha = 0.85f) else Color(0xFF1B5E20).copy(alpha = 0.85f)
-				} else {
-					MaterialTheme.colorScheme.onSurfaceVariant
-				}
-
-				Card(
-					modifier = Modifier.fillMaxWidth(),
-					shape = RoundedCornerShape(12.dp),
-					colors = CardDefaults.cardColors(containerColor = cardColor),
-					border = cardBorder
-				) {
-					Row(
-						modifier = Modifier
-							.fillMaxWidth()
-							.padding(14.dp),
-						horizontalArrangement = Arrangement.SpaceBetween,
-						verticalAlignment = Alignment.CenterVertically
-					) {
-						Row(
-							modifier = Modifier.weight(1f),
-							verticalAlignment = Alignment.CenterVertically
-						) {
-							Icon(
-								Icons.Default.LocationOn,
-								contentDescription = null,
-								tint = if (boolIsInside) (if (boolIsDark) Color(0xFF81C784) else Color(0xFF2E7D32)) else MaterialTheme.colorScheme.primary
-							)
-							Spacer(modifier = Modifier.width(12.dp))
-							Column {
-								Row(verticalAlignment = Alignment.CenterVertically) {
-									Text(objGeo.stringName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = titleColor)
-									if (boolIsInside) {
-										Spacer(modifier = Modifier.width(8.dp))
-										Surface(
-											shape = RoundedCornerShape(6.dp),
-											color = if (boolIsDark) Color(0xFF2E7D32) else Color(0xFFC8E6C9)
-										) {
-											Text(
-												text = "CURRENTLY INSIDE",
-												style = MaterialTheme.typography.labelSmall,
-												fontWeight = FontWeight.Bold,
-												color = if (boolIsDark) Color.White else Color(0xFF1B5E20),
-												modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-											)
-										}
-									}
-								}
-								val stringDistanceText = if (floatDistanceMeters != null) {
-									" • ${floatDistanceMeters.toInt()}m from center"
-								} else {
-									""
-								}
-								Text(
-									text = "Lat: ${objGeo.doubleLatitude}, Lng: ${objGeo.doubleLongitude} • ${objGeo.floatRadiusMeters.toInt()}m radius$stringDistanceText",
-									style = MaterialTheme.typography.bodySmall,
-									color = subtitleColor
-								)
-							}
-						}
-						Row {
-							IconButton(onClick = {
-								objEditingGeofence = objGeo
-								boolShowGeofenceDialog = true
-							}) {
-								Icon(
-									Icons.Default.Edit,
-									contentDescription = "Edit",
-									tint = if (boolIsInside) (if (boolIsDark) Color(0xFFA5D6A7) else Color(0xFF1B5E20)) else MaterialTheme.colorScheme.primary
-								)
-							}
-							IconButton(onClick = {
-								onDeleteGeofence(objGeo.stringId)
-							}) {
-								Icon(
-									Icons.Default.Delete,
-									contentDescription = "Delete",
-									tint = if (boolIsInside) (if (boolIsDark) Color(0xFFEF9A9A) else MaterialTheme.colorScheme.error) else MaterialTheme.colorScheme.error
-								)
-							}
-						}
-					}
-				}
-			}
-		}
 	}
+}
 
-	if (boolShowGeofenceDialog) {
-		GeofenceEditDialog(
-			objInitialGeofence = objEditingGeofence,
-			onDismiss = { boolShowGeofenceDialog = false },
-			onSave = { objSaved ->
-				onSaveGeofence(objSaved)
-				boolShowGeofenceDialog = false
-			}
+private data class WallpaperPermissionItem(
+	val stringKey: String,
+	val stringTitle: String,
+	val stringDescription: String,
+	val boolGranted: Boolean,
+	val stringButtonText: String,
+	val onGrantClick: () -> Unit
+)
+
+@Composable
+private fun WallpaperPermissionCard(
+	stringTitle: String,
+	stringDescription: String,
+	boolGranted: Boolean,
+	stringButtonText: String,
+	onGrantClick: () -> Unit
+) {
+	Card(
+		modifier = Modifier.fillMaxWidth(),
+		colors = CardDefaults.cardColors(
+			containerColor = if (boolGranted) Color(0xFF1B3D2F) else MaterialTheme.colorScheme.surfaceVariant
 		)
+	) {
+		Column(
+			modifier = Modifier
+				.fillMaxWidth()
+				.padding(14.dp),
+			verticalArrangement = Arrangement.spacedBy(8.dp)
+		) {
+			Row(verticalAlignment = Alignment.CenterVertically) {
+				Icon(
+					imageVector = if (boolGranted) Icons.Default.CheckCircle else Icons.Default.Warning,
+					contentDescription = null,
+					tint = if (boolGranted) Color(0xFF4CAF50) else MaterialTheme.colorScheme.primary,
+					modifier = Modifier.size(22.dp)
+				)
+				Spacer(modifier = Modifier.width(8.dp))
+				Text(
+					text = stringTitle,
+					style = MaterialTheme.typography.titleSmall,
+					fontWeight = FontWeight.Bold,
+					color = if (boolGranted) Color.White else MaterialTheme.colorScheme.onSurface
+				)
+			}
+			Text(
+				text = stringDescription,
+				style = MaterialTheme.typography.bodySmall,
+				color = if (boolGranted) Color(0xFFB5E4CC) else MaterialTheme.colorScheme.onSurfaceVariant
+			)
+			if (!boolGranted) {
+				Button(onClick = onGrantClick, modifier = Modifier.fillMaxWidth()) {
+					Text(stringButtonText)
+				}
+			}
+		}
 	}
 }

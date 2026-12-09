@@ -1017,6 +1017,7 @@ object TriggerDispatcher {
 			stringTriggerTitle = stringAppLabel.ifBlank { stringPackageName },
 			stringTriggerText = stringPackageName,
 			stringTriggerSource = stringPackageName,
+			stringTriggerSourceName = stringAppLabel.ifBlank { stringPackageName },
 			stringMatchedValue = stringPackageName
 		)
 		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->

@@ -210,6 +210,12 @@ fun TokenReferenceDialog(
 			),
 			TokenDocEntry(
 				"Trigger Event",
+				"{trigger_source:name}",
+				"Human-readable app name (or contact name) for {trigger_source} instead of the raw package name. Alias: {trigger_source_name}.",
+				"\"Messages\" instead of \"com.google.android.apps.messaging\", or \"WhatsApp\" instead of \"com.whatsapp\"."
+			),
+			TokenDocEntry(
+				"Trigger Event",
 				"{trigger_match}",
 				"Extracted OTP passcode, regex match, or triggering battery percentage.",
 				"\"849201\", \"G4K-912\", \"20%\""
@@ -256,6 +262,12 @@ fun TokenReferenceDialog(
 				"{device_app}",
 				"Package name of the currently open foreground app (useful in OS App Info activity actions).",
 				"\"com.android.chrome\""
+			),
+			TokenDocEntry(
+				"Live Device State (Works on Any Trigger)",
+				"{device_app:name}",
+				"Human-readable app name of the currently open foreground app. Alias: {device_app_name}.",
+				"\"Chrome\" instead of \"com.android.chrome\""
 			),
 			TokenDocEntry(
 				"Live Device State (Works on Any Trigger)",

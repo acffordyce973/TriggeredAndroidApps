@@ -538,6 +538,12 @@ private fun UserTokenCard(
 						icon = Icons.Default.PhoneAndroid
 					)
 				}
+				if (objToken.boolIsWritable) {
+					TokenBadgeChip(
+						stringLabel = "Writable",
+						icon = Icons.Default.Edit
+					)
+				}
 				if (objToken.boolIsUndefined) {
 					TokenBadgeChip(
 						stringLabel = TokenKeyHelper.UNDEFINED_PLACEHOLDER,
@@ -665,6 +671,14 @@ fun UserTokenEditDialog(
 	var stringKeyInput by remember { mutableStateOf(objInitialToken?.stringKey ?: "") }
 	var boolCustomKeyTouched by remember { mutableStateOf(objInitialToken != null) }
 	var boolPerDevice by remember { mutableStateOf(objInitialToken?.boolPerDevice ?: false) }
+	var boolIsWritable by remember { mutableStateOf(objInitialToken?.boolIsWritable ?: false) }
+	val boolCanBeWritable = enumType == TokenType.TEXT ||
+		enumType == TokenType.NUMBER ||
+		enumType == TokenType.TIME ||
+		enumType == TokenType.DATE ||
+		enumType == TokenType.DATETIME ||
+		enumType == TokenType.FILE_PATH ||
+		enumType == TokenType.LIST
 
 	// Text / Number / File Path state
 	var stringTextValue by remember { mutableStateOf(objInitialToken?.stringTextValue ?: "") }
@@ -942,6 +956,39 @@ fun UserTokenEditDialog(
 							checked = boolPerDevice,
 							onCheckedChange = { boolPerDevice = it }
 						)
+					}
+				}
+
+				if (boolCanBeWritable) {
+					Card(
+						colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+						modifier = Modifier.fillMaxWidth()
+					) {
+						Row(
+							modifier = Modifier
+								.fillMaxWidth()
+								.padding(horizontal = 12.dp, vertical = 10.dp),
+							verticalAlignment = Alignment.CenterVertically,
+							horizontalArrangement = Arrangement.SpaceBetween
+						) {
+							Column(modifier = Modifier.weight(1f)) {
+								Text(
+									text = "Writable by Actions",
+									style = MaterialTheme.typography.titleSmall,
+									fontWeight = FontWeight.SemiBold
+								)
+								Text(
+									text = "Allow Action Sets to update {$stringNormalizedKey} at runtime using the Set Token action. Off by default for safety.",
+									style = MaterialTheme.typography.bodySmall,
+									color = MaterialTheme.colorScheme.onSurfaceVariant
+								)
+							}
+							Spacer(Modifier.width(8.dp))
+							Switch(
+								checked = boolIsWritable,
+								onCheckedChange = { boolIsWritable = it }
+							)
+						}
 					}
 				}
 
@@ -1656,6 +1703,7 @@ fun UserTokenEditDialog(
 						enumType = enumType,
 						boolPerDevice = boolPerDevice,
 						boolIsUndefined = false,
+						boolIsWritable = if (boolCanBeWritable) boolIsWritable else false,
 						stringTextValue = when (enumType) {
 							TokenType.TEXT, TokenType.NUMBER, TokenType.TIME, TokenType.DATE, TokenType.DATETIME, TokenType.FILE_PATH -> stringTextValue.trim()
 							else -> ""

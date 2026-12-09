@@ -153,7 +153,8 @@ data class CoreShareXData(
  * @property enumType Data type of this token.
  * @property boolPerDevice When true, importing this config onto a different device resets the value to `[undefined]` unless kept locally.
  * @property boolIsUndefined True when a per-device token has not yet been configured on the current device.
- * @property stringTextValue Value for [TokenType.TEXT], [TokenType.NUMBER], or [TokenType.FILE_PATH].
+ * @property boolIsWritable When true, Action Sets may update this token's value at runtime via the Set Token action. Defaults to false.
+ * @property stringTextValue Value for [TokenType.TEXT], [TokenType.NUMBER], [TokenType.TIME], [TokenType.DATE], [TokenType.DATETIME], or [TokenType.FILE_PATH].
  * @property objGeofence Payload for [TokenType.GEOFENCE].
  * @property objSound Payload for [TokenType.SOUND].
  * @property objWebhook Payload for [TokenType.WEBHOOK].
@@ -167,6 +168,7 @@ data class UserToken(
 	val enumType: TokenType = TokenType.TEXT,
 	val boolPerDevice: Boolean = false,
 	val boolIsUndefined: Boolean = false,
+	val boolIsWritable: Boolean = false,
 	val stringTextValue: String = "",
 	val objGeofence: CoreGeofenceData? = null,
 	val objSound: CoreSoundData? = null,
@@ -181,6 +183,21 @@ data class UserToken(
 	 * @return Lowercase token wrapped in curly braces.
 	 */
 	fun getPlaceholder(): String = TokenKeyHelper.formatTokenPlaceholder(stringKey)
+
+	/**
+	 * Returns true if this token's type supports runtime mutation via a Set Token action.
+	 *
+	 * @return True for scalar and list token types (`TEXT`, `NUMBER`, `TIME`, `DATE`, `DATETIME`, `FILE_PATH`, `LIST`).
+	 */
+	fun supportsActionWrite(): Boolean {
+		return enumType == TokenType.TEXT ||
+			enumType == TokenType.NUMBER ||
+			enumType == TokenType.TIME ||
+			enumType == TokenType.DATE ||
+			enumType == TokenType.DATETIME ||
+			enumType == TokenType.FILE_PATH ||
+			enumType == TokenType.LIST
+	}
 
 	/**
 	 * Returns a concise human-readable summary of this token's current value for UI display.

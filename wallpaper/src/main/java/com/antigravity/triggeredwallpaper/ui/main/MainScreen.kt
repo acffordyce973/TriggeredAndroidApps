@@ -334,9 +334,8 @@ fun MainScreen(
 					4 -> SettingsTab(
 						objSettings = uiState.objSettings,
 						listGeofences = uiState.listGeofences,
+						intUserTokenCount = uiState.listUserTokens.size,
 						onUpdateSettings = { viewModel.updateSettings(it) },
-						onSaveGeofence = { viewModel.saveGeofence(it) },
-						onDeleteGeofence = { viewModel.deleteGeofence(it) },
 						onExportConfig = { viewModel.exportConfiguration(it) },
 						onImportConfig = { json, cb -> viewModel.importConfiguration(json, cb) },
 						onImportExternalGeofences = { json, cb ->
@@ -348,7 +347,8 @@ fun MainScreen(
 							} else {
 								listPendingExternalImportTokens = listParsed
 							}
-						}
+						},
+						onJumpToTokensTab = { intSelectedTab = 2 }
 					)
 				}
 			}

@@ -209,6 +209,84 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	}
 
 	/**
+	 * Safely updates a writable [UserToken]'s value at runtime (used by `SetAction.SetTokenAction`).
+	 * Refuses to modify tokens that are missing, unsupported for mutation, or not marked `boolIsWritable`.
+	 *
+	 * @param stringTokenKeyOrRef Token key (`my_token`) or placeholder (`{my_token}`).
+	 * @param stringRenderedValue Rendered value string to apply.
+	 * @param listWriteOperation How to update `TokenType.LIST` tokens (`REPLACE`, `APPEND`, or `REMOVE`).
+	 * @return Pair of `(boolSuccess, stringMessageOrError)`.
+	 */
+	suspend fun updateWritableTokenValue(
+		stringTokenKeyOrRef: String,
+		stringRenderedValue: String,
+		listWriteOperation: com.antigravity.triggeredactions.model.TokenListWriteOperation =
+			com.antigravity.triggeredactions.model.TokenListWriteOperation.REPLACE
+	): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+		ensureLoaded()
+		val stringCleanKey = TokenKeyHelper.normalizeTokenKey(stringTokenKeyOrRef)
+		if (stringCleanKey.isBlank()) {
+			return@withContext false to "No target token selected."
+		}
+
+		var pairOutcome: Pair<Boolean, String> = false to "Unknown error."
+		val objSnapshot = objMutex.withLock {
+			val listCurrent = _flowUserTokens.value.toMutableList()
+			val intIndex = listCurrent.indexOfFirst { it.stringKey.equals(stringCleanKey, ignoreCase = true) }
+			if (intIndex < 0) {
+				pairOutcome = false to "Token '{$stringCleanKey}' not found."
+				return@withLock null
+			}
+			val objExisting = listCurrent[intIndex]
+			if (!objExisting.boolIsWritable) {
+				pairOutcome = false to "Token '{$stringCleanKey}' is not marked as Writable."
+				return@withLock null
+			}
+			if (!objExisting.supportsActionWrite()) {
+				pairOutcome = false to "Token type '${objExisting.enumType.stringLabel}' cannot be modified by Set Token."
+				return@withLock null
+			}
+
+			val objUpdatedToken = when (objExisting.enumType) {
+				TokenType.NUMBER -> {
+					val stringTrimmed = stringRenderedValue.trim()
+					if (stringTrimmed.toDoubleOrNull() == null) {
+						pairOutcome = false to "Value '$stringTrimmed' is not a valid number for '{$stringCleanKey}'."
+						return@withLock null
+					}
+					objExisting.copy(stringTextValue = stringTrimmed, boolIsUndefined = false)
+				}
+				TokenType.LIST -> {
+					val listIncoming = stringRenderedValue
+						.split(',', '\n')
+						.map { it.trim() }
+						.filter { it.isNotEmpty() }
+					val listNewValues = when (listWriteOperation) {
+						com.antigravity.triggeredactions.model.TokenListWriteOperation.REPLACE -> listIncoming.distinct()
+						com.antigravity.triggeredactions.model.TokenListWriteOperation.APPEND -> (objExisting.listValues + listIncoming).distinct()
+						com.antigravity.triggeredactions.model.TokenListWriteOperation.REMOVE -> objExisting.listValues.filterNot { it in listIncoming }
+					}
+					objExisting.copy(listValues = listNewValues, boolIsUndefined = false)
+				}
+				else -> {
+					objExisting.copy(stringTextValue = stringRenderedValue.trim(), boolIsUndefined = false)
+				}
+			}
+
+			listCurrent[intIndex] = objUpdatedToken
+			syncProjectedFlowsFromTokens(listCurrent)
+			val objUpdated = currentSnapshot()
+			saveConfigInternal(objUpdated)
+			pairOutcome = true to "Set {$stringCleanKey} = ${objUpdatedToken.getDisplaySummary(listCurrent)}"
+			objUpdated
+		}
+		if (objSnapshot != null) {
+			notifySchedulers(objSnapshot)
+		}
+		pairOutcome
+	}
+
+	/**
 	 * Deletes a [UserToken] by its ID and synchronizes projected profile lists and schedulers.
 	 *
 	 * @param stringTokenId Target token identifier.

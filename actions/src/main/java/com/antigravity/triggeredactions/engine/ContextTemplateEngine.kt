@@ -37,7 +37,7 @@ object ContextTemplateEngine {
 	private const val INT_MAX_REGEX_LENGTH = 250
 	private const val LONG_REGEX_TIMEOUT_MS = 150L
 	private const val INT_MAX_TOKEN_NESTING_DEPTH = 6
-	private val regexTokenPlaceholder = Regex("\\{([a-zA-Z0-9_.]+)\\}")
+	private val regexTokenPlaceholder = Regex("\\{([a-zA-Z0-9_.:]+)\\}")
 
 	private val regexNestedQuantifierGuard = Pattern.compile("(\\([^)]*[+*][^)]*\\))[+*?]")
 
@@ -422,6 +422,12 @@ object ContextTemplateEngine {
 			"trigger_title" to objContext.stringTriggerTitle,
 			"trigger_text" to objContext.stringTriggerText,
 			"trigger_source" to objContext.stringTriggerSource,
+			"trigger_source:name" to objContext.stringTriggerSourceName.ifBlank {
+				objContext.stringContactName.ifBlank { objContext.stringTriggerSource }
+			},
+			"trigger_source_name" to objContext.stringTriggerSourceName.ifBlank {
+				objContext.stringContactName.ifBlank { objContext.stringTriggerSource }
+			},
 			"trigger_match" to objContext.stringMatchedValue,
 			// Live device snapshot
 			"device_battery" to if (objContext.intBatteryPercent >= 0) "${objContext.intBatteryPercent}%" else "",
@@ -430,6 +436,8 @@ object ContextTemplateEngine {
 			"device_bt" to objContext.stringDeviceBluetooth.ifBlank { "None" },
 			"device_location" to objContext.stringDeviceLocation.ifBlank { "Outside" },
 			"device_app" to objContext.stringForegroundPackage,
+			"device_app:name" to objContext.stringForegroundAppName.ifBlank { objContext.stringForegroundPackage },
+			"device_app_name" to objContext.stringForegroundAppName.ifBlank { objContext.stringForegroundPackage },
 			"device_dnd" to objContext.stringDeviceDnd,
 			// Action chaining
 			"action_upload_url" to objContext.stringLastUploadUrl,
@@ -793,6 +801,11 @@ object ContextTemplateEngine {
 				} else {
 					"Wait $stringDelay"
 				}
+			}
+			is SetAction.SetTokenAction -> {
+				val stringKey = TokenKeyHelper.normalizeTokenKey(objAction.stringTokenKey)
+				val stringTarget = if (stringKey.isNotBlank()) "{$stringKey}" else "(Unset)"
+				"Set Token $stringTarget = ${objAction.stringValueTemplate.take(24).ifBlank { "(empty)" }}"
 			}
 		}
 	}

@@ -282,4 +282,42 @@ class NewFeaturesTest {
 		assertEquals(stringPlainUrl, ShareXClient.resolveResponseTemplate("url", """{"url":"$stringPlainUrl"}"""))
 		assertEquals(stringPlainUrl, ShareXClient.resolveResponseTemplate("{json:data.link}", """{"data":{"link":"$stringPlainUrl"}}"""))
 	}
+
+	@Test
+	fun testTriggerSourceAndDeviceAppNameTokensAndWritableTokenDefaults() {
+		val objCtx = TriggerEventContext(
+			stringTriggerSource = "com.google.android.apps.messaging",
+			stringTriggerSourceName = "Messages",
+			stringForegroundPackage = "com.android.chrome",
+			stringForegroundAppName = "Chrome"
+		)
+		val stringRendered = ContextTemplateEngine.renderTemplate(
+			"From {trigger_source:name} ({trigger_source_name}) while using {device_app:name} ({device_app_name})",
+			objCtx
+		)
+		assertEquals("From Messages (Messages) while using Chrome (Chrome)", stringRendered)
+
+		// Fallback to contact name or raw source when trigger_source is not an installed app
+		val objCallCtx = TriggerEventContext(
+			stringTriggerSource = "+447700900123",
+			stringContactName = "Alice"
+		)
+		assertEquals("Alice", ContextTemplateEngine.renderTemplate("{trigger_source:name}", objCallCtx))
+
+		// Legacy UserToken JSON without boolIsWritable defaults to false (not writable)
+		val objLegacyToken = ActionsRepository.jsonSerializer.decodeFromString<UserToken>(
+			"""{"stringKey":"mode","stringDisplayName":"Mode","enumType":"TEXT","stringTextValue":"Loud"}"""
+		)
+		assertFalse(objLegacyToken.boolIsWritable)
+
+		// SetTokenAction round-trip serialization
+		val objSetAction = SetAction.SetTokenAction(
+			stringTokenKey = "last_app",
+			stringValueTemplate = "{trigger_source:name}"
+		)
+		val stringJson = ActionsRepository.jsonSerializer.encodeToString(SetAction.serializer(), objSetAction)
+		val objDecoded = ActionsRepository.jsonSerializer.decodeFromString(SetAction.serializer(), stringJson) as SetAction.SetTokenAction
+		assertEquals("last_app", objDecoded.stringTokenKey)
+		assertEquals("{trigger_source:name}", objDecoded.stringValueTemplate)
+	}
 }

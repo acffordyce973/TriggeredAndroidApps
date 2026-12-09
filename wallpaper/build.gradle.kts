@@ -24,8 +24,8 @@ android {
 		applicationId = "com.antigravity.triggeredwallpaper"
 		minSdk = 24
 		targetSdk = 36
-		versionCode = 172
-		versionName = "1.7.2"
+		versionCode = 180
+		versionName = "1.8.0"
 	}
 
 	signingConfigs {

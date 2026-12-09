@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,6 +31,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Warning
@@ -196,103 +199,163 @@ fun SettingsTab(
 	}
 	val boolHasBtConnect = remember(intPermRefreshTick) { DeviceStateCollector.hasBluetoothConnectPermission(objContext) }
 	val boolSensitiveNotifAllowed = remember(intPermRefreshTick) { DeviceStateCollector.isSensitiveNotificationsAllowed(objContext) }
+	var boolExpandGrantedPerms by remember { mutableStateOf(false) }
+
+	val listAllPermissions = listOf(
+		PermissionItemData(
+			stringKey = "telephony_sms",
+			stringTitle = "Phone, Call Log, Contacts, End Call & SMS",
+			stringDescription = "Required for Incoming/Missed/Ongoing Call triggers, Contact checks, End Call action, and SMS triggers/actions.",
+			boolGranted = boolHasTelephonySms,
+			stringButtonText = "Grant Telephony & SMS Permissions",
+			onGrantClick = {
+				val listPerms = mutableListOf(
+					Manifest.permission.READ_PHONE_STATE,
+					Manifest.permission.READ_CALL_LOG,
+					Manifest.permission.READ_CONTACTS,
+					Manifest.permission.ANSWER_PHONE_CALLS,
+					Manifest.permission.RECEIVE_SMS,
+					Manifest.permission.SEND_SMS
+				)
+				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+					listPerms.add(Manifest.permission.POST_NOTIFICATIONS)
+				}
+				objRuntimePermLauncher.launch(listPerms.toTypedArray())
+			}
+		),
+		PermissionItemData(
+			stringKey = "dnd",
+			stringTitle = "Do Not Disturb Access",
+			stringDescription = "Allows reading and toggling global Do Not Disturb interruption filters.",
+			boolGranted = boolHasDndAccess,
+			stringButtonText = "Grant Do Not Disturb Access",
+			onGrantClick = {
+				objContext.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+			}
+		),
+		PermissionItemData(
+			stringKey = "write_settings",
+			stringTitle = "Modify System Settings (Screen Brightness)",
+			stringDescription = "Required for the Change Screen Brightness action to adjust manual brightness percentage or Adaptive Brightness.",
+			boolGranted = boolHasWriteSettings,
+			stringButtonText = "Grant Modify System Settings",
+			onGrantClick = {
+				val intentWriteSettings = Intent(
+					Settings.ACTION_MANAGE_WRITE_SETTINGS,
+					Uri.parse("package:${objContext.packageName}")
+				)
+				objContext.startActivity(intentWriteSettings)
+			}
+		),
+		PermissionItemData(
+			stringKey = "notif_listener",
+			stringTitle = "Notification & Media Listener Access",
+			stringDescription = "Powers Notification Received/Dismissed triggers, OTP extraction, and Media Session tracking.",
+			boolGranted = boolHasNotifListener,
+			stringButtonText = "Enable Notification Access",
+			onGrantClick = {
+				objContext.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+			}
+		),
+		PermissionItemData(
+			stringKey = "overlay",
+			stringTitle = "Display Over Other Apps (Background Launch)",
+			stringDescription = "Allows opening apps, shortcuts, and OS App Info pages reliably from background triggers.",
+			boolGranted = boolHasOverlay,
+			stringButtonText = "Grant Overlay Permission",
+			onGrantClick = {
+				val intentOverlay = Intent(
+					Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+					Uri.parse("package:${objContext.packageName}")
+				)
+				objContext.startActivity(intentOverlay)
+			}
+		),
+		PermissionItemData(
+			stringKey = "usage_access",
+			stringTitle = "Usage Access (App Running Condition)",
+			stringDescription = "Detects foreground/open apps cleanly via UsageStatsManager without AccessibilityService.",
+			boolGranted = boolHasUsageAccess,
+			stringButtonText = "Grant Usage Access",
+			onGrantClick = {
+				objContext.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+			}
+		),
+		PermissionItemData(
+			stringKey = "bg_location",
+			stringTitle = "Background Location ('Allow all the time')",
+			stringDescription = "Required for Geofence triggers/conditions and reading Wi-Fi SSIDs in the background.",
+			boolGranted = boolHasBgLocation,
+			stringButtonText = "Grant Location Access",
+			onGrantClick = {
+				if (!DeviceStateCollector.hasForegroundLocationPermission(objContext)) {
+					objRuntimePermLauncher.launch(
+						arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+					)
+				} else {
+					objRuntimePermLauncher.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+				}
+			}
+		),
+		PermissionItemData(
+			stringKey = "bt_connect",
+			stringTitle = "Nearby Devices (Bluetooth)",
+			stringDescription = "Required on Android 12+ to identify connected Bluetooth device names.",
+			boolGranted = boolHasBtConnect,
+			stringButtonText = "Grant Bluetooth Permission",
+			onGrantClick = {
+				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+					objRuntimePermLauncher.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT))
+				}
+			}
+		),
+		PermissionItemData(
+			stringKey = "battery_and_files",
+			stringTitle = "Unrestricted Battery & All Files Access",
+			stringDescription = "Prevents OEM Doze kills and enables direct filesystem paths for ShareX file uploads and custom audio.",
+			boolGranted = boolIgnoringBattery && boolHasAllFiles,
+			stringButtonText = if (!boolIgnoringBattery) "Disable Battery Optimization" else "Grant All Files Access",
+			onGrantClick = {
+				if (!boolIgnoringBattery) {
+					val intentBat = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+						data = Uri.parse("package:${objContext.packageName}")
+					}
+					objContext.startActivity(intentBat)
+				} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+					val intentFiles = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+						data = Uri.parse("package:${objContext.packageName}")
+					}
+					objContext.startActivity(intentFiles)
+				}
+			}
+		)
+	)
+	val listPendingPerms = listAllPermissions.filter { !it.boolGranted }
+	val listGrantedPerms = listAllPermissions.filter { it.boolGranted }
+	val boolNeedsRestrictedTipTop = !boolHasNotifListener || !boolHasTelephonySms
 
 	LazyColumn(
 		modifier = Modifier.fillMaxSize().padding(16.dp),
 		verticalArrangement = Arrangement.spacedBy(14.dp)
 	) {
-		// 1. Sideloaded Restricted Settings Helper
+		// 1. Permissions & System Access Hub (Un-granted on top, Granted collapsed below)
 		item {
-			Text("Permissions & System Access Hub", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+			Text("Permissions & System Access", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 		}
 
-		item {
-			Card(
-				modifier = Modifier.fillMaxWidth(),
-				colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-			) {
-				Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-					Text("Sideloaded APK Tip (Android 13+)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-					Text(
-						"If Notification Access or SMS toggles say 'Restricted setting', tap Open App Info -> top-right ⋮ menu -> 'Allow restricted settings'. (No AccessibilityService is included in this app so banking apps never flag it.)",
-						style = MaterialTheme.typography.bodySmall,
-						color = MaterialTheme.colorScheme.onSurfaceVariant
-					)
-					OutlinedButton(
-						onClick = {
-							val intentInfo = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-								data = Uri.fromParts("package", objContext.packageName, null)
-							}
-							objContext.startActivity(intentInfo)
-						},
-						modifier = Modifier.fillMaxWidth()
-					) {
-						Text("Open App Info (Allow Restricted Settings)")
-					}
-				}
+		if (boolNeedsRestrictedTipTop) {
+			item {
+				SideloadedRestrictedSettingsTipCard(objContext = objContext)
 			}
 		}
 
-		item {
+		items(listPendingPerms, key = { "pending_${it.stringKey}" }) { objPerm ->
 			PermissionStatusCard(
-				stringTitle = "Phone, Call Log, Contacts, End Call & SMS",
-				stringDescription = "Required for Incoming/Missed/Ongoing Call triggers, Contact checks, End Call action, and SMS triggers/actions.",
-				boolGranted = boolHasTelephonySms,
-				stringButtonText = "Grant Telephony & SMS Permissions",
-				onGrantClick = {
-					val listPerms = mutableListOf(
-						Manifest.permission.READ_PHONE_STATE,
-						Manifest.permission.READ_CALL_LOG,
-						Manifest.permission.READ_CONTACTS,
-						Manifest.permission.ANSWER_PHONE_CALLS,
-						Manifest.permission.RECEIVE_SMS,
-						Manifest.permission.SEND_SMS
-					)
-					if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-						listPerms.add(Manifest.permission.POST_NOTIFICATIONS)
-					}
-					objRuntimePermLauncher.launch(listPerms.toTypedArray())
-				}
-			)
-		}
-
-		item {
-			PermissionStatusCard(
-				stringTitle = "Do Not Disturb Access",
-				stringDescription = "Allows reading and toggling global Do Not Disturb interruption filters.",
-				boolGranted = boolHasDndAccess,
-				stringButtonText = "Grant Do Not Disturb Access",
-				onGrantClick = {
-					objContext.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-				}
-			)
-		}
-
-		item {
-			PermissionStatusCard(
-				stringTitle = "Modify System Settings (Screen Brightness)",
-				stringDescription = "Required for the Change Screen Brightness action to adjust manual brightness percentage or Adaptive Brightness.",
-				boolGranted = boolHasWriteSettings,
-				stringButtonText = "Grant Modify System Settings",
-				onGrantClick = {
-					val intentWriteSettings = Intent(
-						Settings.ACTION_MANAGE_WRITE_SETTINGS,
-						Uri.parse("package:${objContext.packageName}")
-					)
-					objContext.startActivity(intentWriteSettings)
-				}
-			)
-		}
-
-		item {
-			PermissionStatusCard(
-				stringTitle = "Notification & Media Listener Access",
-				stringDescription = "Powers Notification Received/Dismissed triggers, OTP extraction, and Media Session tracking.",
-				boolGranted = boolHasNotifListener,
-				stringButtonText = "Enable Notification Access",
-				onGrantClick = {
-					objContext.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-				}
+				stringTitle = objPerm.stringTitle,
+				stringDescription = objPerm.stringDescription,
+				boolGranted = false,
+				stringButtonText = objPerm.stringButtonText,
+				onGrantClick = objPerm.onGrantClick
 			)
 		}
 
@@ -326,91 +389,112 @@ fun SettingsTab(
 			}
 		}
 
-		item {
-			PermissionStatusCard(
-				stringTitle = "Display Over Other Apps (Background Launch)",
-				stringDescription = "Allows opening apps, shortcuts, and OS App Info pages reliably from background triggers.",
-				boolGranted = boolHasOverlay,
-				stringButtonText = "Grant Overlay Permission",
-				onGrantClick = {
-					val intentOverlay = Intent(
-						Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-						Uri.parse("package:${objContext.packageName}")
-					)
-					objContext.startActivity(intentOverlay)
+		if (listGrantedPerms.isNotEmpty()) {
+			item {
+				val stringHeaderTitle = if (listPendingPerms.isEmpty()) {
+					"All Permissions Granted (${listGrantedPerms.size})"
+				} else {
+					"Granted Permissions (${listGrantedPerms.size})"
 				}
-			)
-		}
-
-		item {
-			PermissionStatusCard(
-				stringTitle = "Usage Access (App Running Condition)",
-				stringDescription = "Detects foreground/open apps cleanly via UsageStatsManager without AccessibilityService.",
-				boolGranted = boolHasUsageAccess,
-				stringButtonText = "Grant Usage Access",
-				onGrantClick = {
-					objContext.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-				}
-			)
-		}
-
-		item {
-			PermissionStatusCard(
-				stringTitle = "Background Location ('Allow all the time')",
-				stringDescription = "Required for Geofence triggers/conditions and reading Wi-Fi SSIDs in the background.",
-				boolGranted = boolHasBgLocation,
-				stringButtonText = "Grant Location Access",
-				onGrantClick = {
-					if (!DeviceStateCollector.hasForegroundLocationPermission(objContext)) {
-						objRuntimePermLauncher.launch(
-							arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+				Card(
+					modifier = Modifier
+						.fillMaxWidth()
+						.clickable { boolExpandGrantedPerms = !boolExpandGrantedPerms },
+					colors = CardDefaults.cardColors(containerColor = Color(0xFF1B3D2F))
+				) {
+					Row(
+						modifier = Modifier
+							.fillMaxWidth()
+							.padding(horizontal = 14.dp, vertical = 12.dp),
+						horizontalArrangement = Arrangement.SpaceBetween,
+						verticalAlignment = Alignment.CenterVertically
+					) {
+						Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+							Icon(
+								imageVector = Icons.Default.CheckCircle,
+								contentDescription = null,
+								tint = Color(0xFF4CAF50),
+								modifier = Modifier.size(22.dp)
+							)
+							Spacer(modifier = Modifier.width(8.dp))
+							Column {
+								Text(
+									text = stringHeaderTitle,
+									style = MaterialTheme.typography.titleSmall,
+									fontWeight = FontWeight.Bold,
+									color = Color.White
+								)
+								Text(
+									text = if (boolExpandGrantedPerms) "Tap to collapse" else "Tap to view granted permissions",
+									style = MaterialTheme.typography.bodySmall,
+									color = Color(0xFFB5E4CC)
+								)
+							}
+						}
+						Icon(
+							imageVector = if (boolExpandGrantedPerms) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+							contentDescription = if (boolExpandGrantedPerms) "Collapse" else "Expand",
+							tint = Color.White
 						)
-					} else {
-						objRuntimePermLauncher.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
 					}
 				}
-			)
+			}
+
+			if (boolExpandGrantedPerms) {
+				items(listGrantedPerms, key = { "granted_${it.stringKey}" }) { objPerm ->
+					PermissionStatusCard(
+						stringTitle = objPerm.stringTitle,
+						stringDescription = objPerm.stringDescription,
+						boolGranted = true,
+						stringButtonText = objPerm.stringButtonText,
+						onGrantClick = objPerm.onGrantClick
+					)
+				}
+				if (!boolNeedsRestrictedTipTop) {
+					item {
+						SideloadedRestrictedSettingsTipCard(objContext = objContext)
+					}
+				}
+			}
+		}
+
+		// 2. Tokens & Variables Shortcut Card
+		item {
+			Text("Tokens & Variables", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 		}
 
 		item {
-			PermissionStatusCard(
-				stringTitle = "Nearby Devices (Bluetooth)",
-				stringDescription = "Required on Android 12+ to identify connected Bluetooth device names.",
-				boolGranted = boolHasBtConnect,
-				stringButtonText = "Grant Bluetooth Permission",
-				onGrantClick = {
-					if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-						objRuntimePermLauncher.launch(arrayOf(Manifest.permission.BLUETOOTH_CONNECT))
+			Card(
+				modifier = Modifier.fillMaxWidth(),
+				colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f))
+			) {
+				Column(
+					modifier = Modifier.padding(16.dp),
+					verticalArrangement = Arrangement.spacedBy(8.dp)
+				) {
+					Text(
+						text = "Geofences, Sounds, Webhooks, ShareX & Custom Tokens",
+						style = MaterialTheme.typography.titleSmall,
+						fontWeight = FontWeight.Bold
+					)
+					Text(
+						text = "Manage all reusable variables and per-device profiles in the dedicated Tokens tab (${listGeofences.size} geofences, ${listSoundProfiles.size} sounds, ${listWebhookProfiles.size} webhooks, ${listShareXProfiles.size} ShareX uploaders).",
+						style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSecondaryContainer
+					)
+					Button(
+						onClick = onJumpToTokensTab,
+						modifier = Modifier.fillMaxWidth()
+					) {
+						Text("Open Tokens Tab")
 					}
 				}
-			)
+			}
 		}
 
+		// 3. Configuration Backup & Restore
 		item {
-			PermissionStatusCard(
-				stringTitle = "Unrestricted Battery & All Files Access",
-				stringDescription = "Prevents OEM Doze kills and enables direct filesystem paths for ShareX file uploads and custom audio.",
-				boolGranted = boolIgnoringBattery && boolHasAllFiles,
-				stringButtonText = if (!boolIgnoringBattery) "Disable Battery Optimization" else "Grant All Files Access",
-				onGrantClick = {
-					if (!boolIgnoringBattery) {
-						val intentBat = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-							data = Uri.parse("package:${objContext.packageName}")
-						}
-						objContext.startActivity(intentBat)
-					} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-						val intentFiles = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-							data = Uri.parse("package:${objContext.packageName}")
-						}
-						objContext.startActivity(intentFiles)
-					}
-				}
-			)
-		}
-
-		// 2. Configuration Backup & Sharing (TLW Style)
-		item {
-			Text("Configuration Backup & Sharing", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+			Text("Backup & Restore", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
 		}
 
 		item {
@@ -490,41 +574,14 @@ fun SettingsTab(
 			}
 		}
 
-		// 3. Tokens & Variables Shortcut Card (Geofences, Sounds, Webhooks, ShareX, Custom Variables)
+		// 4. App Settings
+		item {
+			Text("App Settings", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+		}
+
 		item {
 			Card(
 				modifier = Modifier.fillMaxWidth(),
-				colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f))
-			) {
-				Column(
-					modifier = Modifier.padding(16.dp),
-					verticalArrangement = Arrangement.spacedBy(8.dp)
-				) {
-					Text(
-						text = "Geofences, Sounds, Webhooks, ShareX & Custom Tokens",
-						style = MaterialTheme.typography.titleSmall,
-						fontWeight = FontWeight.Bold
-					)
-					Text(
-						text = "Manage all reusable variables and per-device profiles in the dedicated Tokens tab (${listGeofences.size} geofences, ${listSoundProfiles.size} sounds, ${listWebhookProfiles.size} webhooks, ${listShareXProfiles.size} ShareX uploaders).",
-						style = MaterialTheme.typography.bodySmall,
-						color = MaterialTheme.colorScheme.onSecondaryContainer
-					)
-					Button(
-						onClick = onJumpToTokensTab,
-						modifier = Modifier.fillMaxWidth()
-					) {
-						Text("Open Tokens Tab")
-					}
-				}
-			}
-		}
-
-		// 4. General Engine Preferences
-		item {
-			HorizontalDivider()
-			Card(
-				modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
 				colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
 			) {
 				Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -641,6 +698,43 @@ fun SettingsTab(
 				boolShowSoundDialog = false
 			}
 		)
+	}
+}
+
+private data class PermissionItemData(
+	val stringKey: String,
+	val stringTitle: String,
+	val stringDescription: String,
+	val boolGranted: Boolean,
+	val stringButtonText: String,
+	val onGrantClick: () -> Unit
+)
+
+@Composable
+private fun SideloadedRestrictedSettingsTipCard(objContext: Context) {
+	Card(
+		modifier = Modifier.fillMaxWidth(),
+		colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+	) {
+		Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+			Text("Sideloaded APK Tip (Android 13+)", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+			Text(
+				"If Notification Access or SMS toggles say 'Restricted setting', tap Open App Info -> top-right ⋮ menu -> 'Allow restricted settings'. (No AccessibilityService is included in this app so banking apps never flag it.)",
+				style = MaterialTheme.typography.bodySmall,
+				color = MaterialTheme.colorScheme.onSurfaceVariant
+			)
+			OutlinedButton(
+				onClick = {
+					val intentInfo = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+						data = Uri.fromParts("package", objContext.packageName, null)
+					}
+					objContext.startActivity(intentInfo)
+				},
+				modifier = Modifier.fillMaxWidth()
+			) {
+				Text("Open App Info (Allow Restricted Settings)")
+			}
+		}
 	}
 }
 

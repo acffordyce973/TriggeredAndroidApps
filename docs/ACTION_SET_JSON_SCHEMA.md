@@ -114,6 +114,7 @@ Every action object **must** include `"type"`.
 | `"start_app_shortcut"` | `stringPackageName`: `""`, `stringShortcutLabel`: `""`, `stringIntentUri`: `""` |
 | `"start_app_activity"` | `systemPreset`: `"NONE_CUSTOM_COMPONENT"` \| `"APP_DETAILS_SETTINGS"` \| `"WIFI_SETTINGS"` \| `"BLUETOOTH_SETTINGS"` \| `"DND_SETTINGS"` \| `"NOTIFICATION_ACCESS_SETTINGS"` \| `"BATTERY_SAVER_SETTINGS"` \| `"TETHER_HOTSPOT_SETTINGS"` \| `"CUSTOM_URI_DEEPLINK"`, `stringTargetPackage`: `""`, `stringActivityClassName`: `""`, `stringCustomDataUri`: `""`, `mapExtras`: `{}` |
 | `"wait_delay"` | `intDelaySeconds`: `20`, `stringDelaySecondsToken`: `""`, `boolWaitUntilCallEndsFirst`: `false`, `intMaxCallWaitSeconds`: `120` |
+| `"set_token"` | `stringTokenKey`: `""` (must target a token with `boolIsWritable: true`), `stringValueTemplate`: `""` (supports `{tokens}`), `listWriteOperation`: `"REPLACE"` \| `"APPEND"` \| `"REMOVE"` (for `LIST` tokens) |
 
 ### Shared Enum Values
 - **`TextMatchMode`**: `"ANY"`, `"CONTAINS"`, `"EQUALS"`, `"WILDCARD"`, `"REGEX"`, `"OTP_PRESET"`
@@ -125,8 +126,8 @@ Every action object **must** include `"type"`.
 
 Templates in notifications, webhooks, SMS, ShareX, and Notification IDs support:
 - **App & Set:** `{app_name}`, `{app_version}`, `{set_name}`, `{set_description}`
-- **Trigger:** `{trigger}`, `{trigger_type}`, `{trigger_option}`, `{trigger_filter}`, `{trigger_title}`, `{trigger_text}`, `{trigger_source}`, `{trigger_match}`, `{trigger_match_1}`..`{trigger_match_5}`
-- **Live Device State:** `{device_battery}`, `{device_charging}`, `{device_wifi}`, `{device_bt}`, `{device_location}`, `{device_app}`, `{device_dnd}`
+- **Trigger:** `{trigger}`, `{trigger_type}`, `{trigger_option}`, `{trigger_filter}`, `{trigger_title}`, `{trigger_text}`, `{trigger_source}`, `{trigger_source:name}` (alias `{trigger_source_name}` — friendly app/contact name), `{trigger_match}`, `{trigger_match_1}`..`{trigger_match_5}`
+- **Live Device State:** `{device_battery}`, `{device_charging}`, `{device_wifi}`, `{device_bt}`, `{device_location}`, `{device_app}`, `{device_app:name}` (alias `{device_app_name}` — friendly foreground app name), `{device_dnd}`
 - **Chaining & Timestamps:** `{action_upload_url}`, `{date}`, `{time}`, `{datetime}`
 - **Custom User Tokens:** Any lowercase `{token_key}` defined in the **Tokens** tab (`TEXT`, `NUMBER`, `TIME`, `DATE`, `DATETIME`, `GEOFENCE`, `SOUND`, `WEBHOOK`, `SHAREX`, `FILE_PATH`, `LIST`). `TEXT` tokens may also nest other `{tokens}` inside their value!
 

@@ -132,6 +132,31 @@ object ConflictAndAuditDetector {
 							)
 						}
 					}
+					is SetAction.SetTokenAction -> {
+						val stringKey = com.antigravity.triggeredcore.model.TokenKeyHelper.normalizeTokenKey(objAction.stringTokenKey)
+						val objTarget = listUserTokens.find { it.stringKey.equals(stringKey, ignoreCase = true) }
+						if (stringKey.isBlank() || objTarget == null) {
+							listIssues.add(
+								RuleAuditIssue(
+									stringIssueId = "set_token_missing_${objSet.stringId}_${objAction.stringId}",
+									stringTitle = "${objSet.stringName}: Target Token Missing",
+									stringDescription = "Set Token action references '{$stringKey}', which does not exist in the Tokens tab.",
+									stringRecommendation = "Select a valid writable token in this action step.",
+									boolIsError = true
+								)
+							)
+						} else if (!objTarget.boolIsWritable) {
+							listIssues.add(
+								RuleAuditIssue(
+									stringIssueId = "set_token_readonly_${objSet.stringId}_${objAction.stringId}",
+									stringTitle = "${objSet.stringName}: Token '{$stringKey}' Is Not Writable",
+									stringDescription = "Set Token cannot update '{$stringKey}' because 'Writable by Actions' is turned off.",
+									stringRecommendation = "Edit '{$stringKey}' in the Tokens tab and toggle 'Writable by Actions' on.",
+									boolIsError = true
+								)
+							)
+						}
+					}
 					is SetAction.PlaySoundAction -> {
 						if (objAction.stringSoundProfileId.isNotBlank()) {
 							val objSound = listSoundProfiles.find { it.stringId == objAction.stringSoundProfileId }
