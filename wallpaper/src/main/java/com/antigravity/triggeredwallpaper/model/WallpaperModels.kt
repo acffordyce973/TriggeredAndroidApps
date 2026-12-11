@@ -1,5 +1,7 @@
 package com.antigravity.triggeredwallpaper.model
 
+import com.antigravity.triggeredcore.model.TokenKeyHelper
+import com.antigravity.triggeredcore.model.UserToken
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -112,7 +114,9 @@ data class AppSettings(
 	val boolSeparateHomeAndLock: Boolean = true,
 	val boolShowLabelOverlay: Boolean = true,
 	val overlayPosition: OverlayPosition = OverlayPosition.BOTTOM,
+	val stringOverlayPositionToken: String = "",
 	val intOverlayVerticalOffsetDp: Int = 0,
+	val stringOverlayOffsetToken: String = "",
 	val boolRandomizeImages: Boolean = true,
 	val boolShowPersistentNotification: Boolean = true,
 	val boolIgnoreUnsupportedConditions: Boolean = true,
@@ -130,7 +134,43 @@ data class AppSettings(
 	val stringBackupFilenameTemplate: String = "TriggeredWallpaper_Config_{yyyyMMdd_HHmmss}",
 	val longLastHomeImageChangeMs: Long = 0L,
 	val longLastLockImageChangeMs: Long = 0L
-)
+) {
+	/**
+	 * Resolves the active [OverlayPosition], preferring [stringOverlayPositionToken] (a `TEXT` token
+	 * containing `"top"`, `"center"`/`"middle"`, or `"bottom"`) and falling back to [overlayPosition]
+	 * when blank, missing, `[undefined]`, or unrecognized.
+	 *
+	 * @param listTokens Available user tokens from the Tokens tab.
+	 * @return Effective [OverlayPosition] for this device.
+	 */
+	fun resolveEffectiveOverlayPosition(listTokens: List<UserToken>): OverlayPosition {
+		if (stringOverlayPositionToken.isBlank()) return overlayPosition
+		val objTok = TokenKeyHelper.findTokenByReference(stringOverlayPositionToken, listTokens)
+			?: return overlayPosition
+		if (objTok.boolIsUndefined) return overlayPosition
+		return when (objTok.stringTextValue.trim().lowercase()) {
+			"top" -> OverlayPosition.TOP
+			"center", "centre", "middle" -> OverlayPosition.CENTER
+			"bottom" -> OverlayPosition.BOTTOM
+			else -> overlayPosition
+		}
+	}
+
+	/**
+	 * Resolves the active overlay vertical offset in dp, preferring [stringOverlayOffsetToken]
+	 * (a `NUMBER` token clamped to `-150..300`) and falling back to [intOverlayVerticalOffsetDp]
+	 * when blank, missing, `[undefined]`, or non-numeric.
+	 *
+	 * @param listTokens Available user tokens from the Tokens tab.
+	 * @return Effective vertical offset in dp.
+	 */
+	fun resolveEffectiveOverlayOffsetDp(listTokens: List<UserToken>): Int {
+		if (stringOverlayOffsetToken.isBlank()) return intOverlayVerticalOffsetDp
+		val doubleVal = TokenKeyHelper.resolveNumberToken(stringOverlayOffsetToken, listTokens)
+			?: return intOverlayVerticalOffsetDp
+		return doubleVal.toInt().coerceIn(-150, 300)
+	}
+}
 
 fun formatBackupFilename(stringTemplate: String): String {
 	var stringClean = stringTemplate.trim()

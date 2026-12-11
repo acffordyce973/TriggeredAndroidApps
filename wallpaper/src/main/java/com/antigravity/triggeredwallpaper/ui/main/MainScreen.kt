@@ -281,6 +281,7 @@ fun MainScreen(
 						objSettings = uiState.objSettings,
 						listFolderSets = uiState.listFolderSets,
 						listGeofences = uiState.listGeofences,
+						listUserTokens = uiState.listUserTokens,
 						intMissingPermissions = intMissingPerms,
 						onTriggerShuffle = { viewModel.triggerNextWallpaper(context) },
 						onUpdateSettings = { viewModel.updateSettings(it) },
@@ -334,7 +335,7 @@ fun MainScreen(
 					4 -> SettingsTab(
 						objSettings = uiState.objSettings,
 						listGeofences = uiState.listGeofences,
-						intUserTokenCount = uiState.listUserTokens.size,
+						listUserTokens = uiState.listUserTokens,
 						onUpdateSettings = { viewModel.updateSettings(it) },
 						onExportConfig = { viewModel.exportConfiguration(it) },
 						onImportConfig = { json, cb -> viewModel.importConfiguration(json, cb) },

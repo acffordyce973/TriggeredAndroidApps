@@ -82,6 +82,7 @@ import com.antigravity.triggeredwallpaper.model.FolderSet
 import com.antigravity.triggeredwallpaper.model.GeofenceArea
 import com.antigravity.triggeredwallpaper.model.OrientationCondition
 import com.antigravity.triggeredwallpaper.model.OverlayPosition
+import com.antigravity.triggeredcore.model.UserToken
 import com.antigravity.triggeredwallpaper.model.WallpaperTarget
 import com.antigravity.triggeredwallpaper.service.TriggeredWallpaperService
 import com.antigravity.triggeredwallpaper.ui.OpenImageActivity
@@ -92,6 +93,7 @@ fun StatusTab(
 	objSettings: AppSettings,
 	listFolderSets: List<FolderSet>,
 	listGeofences: List<GeofenceArea> = emptyList(),
+	listUserTokens: List<UserToken> = emptyList(),
 	intMissingPermissions: Int = 0,
 	onTriggerShuffle: () -> Unit,
 	onUpdateSettings: (transform: (AppSettings) -> AppSettings) -> Unit = {},
@@ -392,8 +394,8 @@ fun StatusTab(
 					stringPath = objSettings.stringCurrentHomeImagePath ?: "",
 					boolShowOverlay = objSettings.boolShowLabelOverlay,
 					boolIsActive = objActiveHomeSet != null,
-					overlayPosition = objSettings.overlayPosition,
-					intOverlayVerticalOffsetDp = objSettings.intOverlayVerticalOffsetDp
+					overlayPosition = objSettings.resolveEffectiveOverlayPosition(listUserTokens),
+					intOverlayVerticalOffsetDp = objSettings.resolveEffectiveOverlayOffsetDp(listUserTokens)
 				)
 			}
 
@@ -411,8 +413,8 @@ fun StatusTab(
 					stringPath = objSettings.stringCurrentLockImagePath ?: "",
 					boolShowOverlay = objSettings.boolShowLabelOverlay,
 					boolIsActive = objActiveLockSet != null,
-					overlayPosition = objSettings.overlayPosition,
-					intOverlayVerticalOffsetDp = objSettings.intOverlayVerticalOffsetDp
+					overlayPosition = objSettings.resolveEffectiveOverlayPosition(listUserTokens),
+					intOverlayVerticalOffsetDp = objSettings.resolveEffectiveOverlayOffsetDp(listUserTokens)
 				)
 			} else if (boolHasHomeSets) {
 				// Explanatory card informing the user why Lock Screen is not displayed

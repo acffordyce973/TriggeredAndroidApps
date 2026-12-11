@@ -26,12 +26,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -45,6 +47,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +65,9 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.antigravity.triggeredcore.model.TokenKeyHelper
+import com.antigravity.triggeredcore.model.TokenType
+import com.antigravity.triggeredcore.model.UserToken
 import com.antigravity.triggeredwallpaper.model.AppSettings
 import com.antigravity.triggeredwallpaper.model.GeofenceArea
 import com.antigravity.triggeredwallpaper.model.OverlayPosition
@@ -80,7 +86,7 @@ import java.io.File
 fun SettingsTab(
 	objSettings: AppSettings,
 	listGeofences: List<GeofenceArea>,
-	intUserTokenCount: Int = 0,
+	listUserTokens: List<UserToken> = emptyList(),
 	onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
 	onExportConfig: ((File?) -> Unit) -> Unit = {},
 	onImportConfig: (String, (Boolean) -> Unit) -> Unit = { _, _ -> },
@@ -91,6 +97,8 @@ fun SettingsTab(
 	val lifecycleOwner = LocalLifecycleOwner.current
 	var intPermRefreshTick by remember { mutableIntStateOf(0) }
 	var boolExpandGrantedPerms by remember { mutableStateOf(false) }
+	var boolShowPositionTokenPicker by remember { mutableStateOf(false) }
+	var boolShowOffsetTokenPicker by remember { mutableStateOf(false) }
 
 	DisposableEffect(lifecycleOwner) {
 		val observer = LifecycleEventObserver { _, event ->
@@ -368,7 +376,7 @@ fun SettingsTab(
 						fontWeight = FontWeight.Bold
 					)
 					Text(
-						text = "Manage all geofence locations, time/date tokens, folder groups, and per-device variables in the dedicated Tokens tab (${listGeofences.size} geofence(s), $intUserTokenCount total token(s)).",
+						text = "Manage all geofence locations, time/date tokens, folder groups, and per-device variables in the dedicated Tokens tab (${listGeofences.size} geofence(s), ${listUserTokens.size} total token(s)).",
 						style = MaterialTheme.typography.bodySmall,
 						color = MaterialTheme.colorScheme.onSecondaryContainer
 					)
@@ -624,23 +632,58 @@ fun SettingsTab(
 						}
 
 						if (objSettings.boolShowLabelOverlay) {
-							Text("Overlay Position", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
 							Row(
 								modifier = Modifier.fillMaxWidth(),
-								horizontalArrangement = Arrangement.spacedBy(8.dp)
+								horizontalArrangement = Arrangement.SpaceBetween,
+								verticalAlignment = Alignment.CenterVertically
 							) {
-								listOf(
-									OverlayPosition.BOTTOM to "Bottom",
-									OverlayPosition.CENTER to "Center",
-									OverlayPosition.TOP to "Top"
-								).forEach { (pos, stringLabel) ->
-									FilterChip(
-										selected = objSettings.overlayPosition == pos,
-										onClick = {
-											onUpdateSettings { it.copy(overlayPosition = pos) }
-										},
-										label = { Text(stringLabel) }
+								Text("Overlay Position", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+								TextButton(onClick = { boolShowPositionTokenPicker = true }) {
+									Text(if (objSettings.stringOverlayPositionToken.isNotBlank()) "Change Token" else "Use Token")
+								}
+							}
+							if (objSettings.stringOverlayPositionToken.isNotBlank()) {
+								val objPosTok = TokenKeyHelper.findTokenByReference(objSettings.stringOverlayPositionToken, listUserTokens)
+								val effectivePos = objSettings.resolveEffectiveOverlayPosition(listUserTokens)
+								val stringPosStatus = when {
+									objPosTok == null -> "${objSettings.stringOverlayPositionToken} (missing — fallback: ${objSettings.overlayPosition.name})"
+									objPosTok.boolIsUndefined -> "${objSettings.stringOverlayPositionToken} (${TokenKeyHelper.UNDEFINED_PLACEHOLDER} — fallback: ${objSettings.overlayPosition.name})"
+									else -> "${objSettings.stringOverlayPositionToken} -> ${effectivePos.name.lowercase().replaceFirstChar { it.uppercase() }}"
+								}
+								Row(
+									modifier = Modifier.fillMaxWidth(),
+									horizontalArrangement = Arrangement.SpaceBetween,
+									verticalAlignment = Alignment.CenterVertically
+								) {
+									Text(
+										text = stringPosStatus,
+										style = MaterialTheme.typography.bodySmall,
+										color = if (objPosTok == null || objPosTok.boolIsUndefined) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+										fontWeight = FontWeight.SemiBold,
+										modifier = Modifier.weight(1f)
 									)
+									IconButton(onClick = { onUpdateSettings { it.copy(stringOverlayPositionToken = "") } }) {
+										Icon(Icons.Default.Close, contentDescription = "Clear token", modifier = Modifier.size(18.dp))
+									}
+								}
+							} else {
+								Row(
+									modifier = Modifier.fillMaxWidth(),
+									horizontalArrangement = Arrangement.spacedBy(8.dp)
+								) {
+									listOf(
+										OverlayPosition.BOTTOM to "Bottom",
+										OverlayPosition.CENTER to "Center",
+										OverlayPosition.TOP to "Top"
+									).forEach { (pos, stringLabel) ->
+										FilterChip(
+											selected = objSettings.overlayPosition == pos,
+											onClick = {
+												onUpdateSettings { it.copy(overlayPosition = pos) }
+											},
+											label = { Text(stringLabel) }
+										)
+									}
 								}
 							}
 
@@ -649,27 +692,63 @@ fun SettingsTab(
 								horizontalArrangement = Arrangement.SpaceBetween,
 								verticalAlignment = Alignment.CenterVertically
 							) {
+								val intEffectiveOffset = objSettings.resolveEffectiveOverlayOffsetDp(listUserTokens)
 								Text(
-									text = "Vertical Offset: ${objSettings.intOverlayVerticalOffsetDp} dp",
+									text = if (objSettings.stringOverlayOffsetToken.isNotBlank()) {
+										"Vertical Offset: $intEffectiveOffset dp (Token)"
+									} else {
+										"Vertical Offset: ${objSettings.intOverlayVerticalOffsetDp} dp"
+									},
 									style = MaterialTheme.typography.labelMedium,
-									fontWeight = FontWeight.SemiBold
+									fontWeight = FontWeight.SemiBold,
+									modifier = Modifier.weight(1f)
 								)
-								if (objSettings.intOverlayVerticalOffsetDp != 0) {
+								if (objSettings.stringOverlayOffsetToken.isBlank() && objSettings.intOverlayVerticalOffsetDp != 0) {
 									IconButton(onClick = {
 										onUpdateSettings { it.copy(intOverlayVerticalOffsetDp = 0) }
 									}) {
 										Icon(Icons.Default.RestartAlt, contentDescription = "Reset offset", modifier = Modifier.size(18.dp))
 									}
 								}
+								TextButton(onClick = { boolShowOffsetTokenPicker = true }) {
+									Text(if (objSettings.stringOverlayOffsetToken.isNotBlank()) "Change Token" else "Use Token")
+								}
 							}
-							Slider(
-								value = objSettings.intOverlayVerticalOffsetDp.toFloat(),
-								onValueChange = { floatVal ->
-									onUpdateSettings { it.copy(intOverlayVerticalOffsetDp = floatVal.toInt()) }
-								},
-								valueRange = -150f..300f,
-								modifier = Modifier.fillMaxWidth()
-							)
+							if (objSettings.stringOverlayOffsetToken.isNotBlank()) {
+								val objOffTok = TokenKeyHelper.findTokenByReference(objSettings.stringOverlayOffsetToken, listUserTokens)
+								val doubleResolved = TokenKeyHelper.resolveNumberToken(objSettings.stringOverlayOffsetToken, listUserTokens)
+								val stringOffStatus = when {
+									objOffTok == null -> "${objSettings.stringOverlayOffsetToken} (missing — fallback: ${objSettings.intOverlayVerticalOffsetDp} dp)"
+									objOffTok.boolIsUndefined -> "${objSettings.stringOverlayOffsetToken} (${TokenKeyHelper.UNDEFINED_PLACEHOLDER} — fallback: ${objSettings.intOverlayVerticalOffsetDp} dp)"
+									doubleResolved == null -> "${objSettings.stringOverlayOffsetToken} (invalid number — fallback: ${objSettings.intOverlayVerticalOffsetDp} dp)"
+									else -> "${objSettings.stringOverlayOffsetToken} -> ${doubleResolved.toInt().coerceIn(-150, 300)} dp"
+								}
+								Row(
+									modifier = Modifier.fillMaxWidth(),
+									horizontalArrangement = Arrangement.SpaceBetween,
+									verticalAlignment = Alignment.CenterVertically
+								) {
+									Text(
+										text = stringOffStatus,
+										style = MaterialTheme.typography.bodySmall,
+										color = if (doubleResolved == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+										fontWeight = FontWeight.SemiBold,
+										modifier = Modifier.weight(1f)
+									)
+									IconButton(onClick = { onUpdateSettings { it.copy(stringOverlayOffsetToken = "") } }) {
+										Icon(Icons.Default.Close, contentDescription = "Clear token", modifier = Modifier.size(18.dp))
+									}
+								}
+							} else {
+								Slider(
+									value = objSettings.intOverlayVerticalOffsetDp.toFloat(),
+									onValueChange = { floatVal ->
+										onUpdateSettings { it.copy(intOverlayVerticalOffsetDp = floatVal.toInt()) }
+									},
+									valueRange = -150f..300f,
+									modifier = Modifier.fillMaxWidth()
+								)
+							}
 						}
 					}
 
@@ -732,6 +811,96 @@ fun SettingsTab(
 			}
 		}
 	}
+	if (boolShowPositionTokenPicker) {
+		OverlayTokenPickerDialog(
+			stringTitle = "Select Overlay Position Token (Text)",
+			stringEmptyHint = "No Text tokens found. Create a Text token in the Tokens tab (e.g. {overlay_position} = \"top\", \"center\", or \"bottom\") with Per-Device enabled.",
+			listTokens = listUserTokens.filter { it.enumType == TokenType.TEXT },
+			stringClearLabel = "Use Fixed Position",
+			onSelectToken = { stringRef ->
+				onUpdateSettings { it.copy(stringOverlayPositionToken = stringRef) }
+				boolShowPositionTokenPicker = false
+			},
+			onDismiss = { boolShowPositionTokenPicker = false }
+		)
+	}
+
+	if (boolShowOffsetTokenPicker) {
+		OverlayTokenPickerDialog(
+			stringTitle = "Select Overlay Offset Token (Number)",
+			stringEmptyHint = "No Number tokens found. Create a Number token in the Tokens tab (e.g. {overlay_offset} = 45, range -150..300) with Per-Device enabled.",
+			listTokens = listUserTokens.filter { it.enumType == TokenType.NUMBER },
+			stringClearLabel = "Use Manual Slider",
+			onSelectToken = { stringRef ->
+				onUpdateSettings { it.copy(stringOverlayOffsetToken = stringRef) }
+				boolShowOffsetTokenPicker = false
+			},
+			onDismiss = { boolShowOffsetTokenPicker = false }
+		)
+	}
+}
+
+@Composable
+private fun OverlayTokenPickerDialog(
+	stringTitle: String,
+	stringEmptyHint: String,
+	listTokens: List<UserToken>,
+	stringClearLabel: String,
+	onSelectToken: (String) -> Unit,
+	onDismiss: () -> Unit
+) {
+	AlertDialog(
+		onDismissRequest = onDismiss,
+		title = { Text(stringTitle, fontWeight = FontWeight.Bold) },
+		text = {
+			Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+				if (listTokens.isEmpty()) {
+					Text(
+						text = stringEmptyHint,
+						style = MaterialTheme.typography.bodySmall,
+						color = MaterialTheme.colorScheme.onSurfaceVariant
+					)
+				} else {
+					listTokens.forEach { objTok ->
+						val stringValueLabel = if (objTok.boolIsUndefined) {
+							TokenKeyHelper.UNDEFINED_PLACEHOLDER
+						} else {
+							objTok.stringTextValue.ifBlank { "(empty)" }
+						}
+						Card(
+							modifier = Modifier
+								.fillMaxWidth()
+								.clickable { onSelectToken(objTok.getPlaceholder()) },
+							colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+						) {
+							Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+								Text(
+									text = objTok.stringDisplayName + if (objTok.boolPerDevice) " • Per-Device" else "",
+									style = MaterialTheme.typography.titleSmall,
+									fontWeight = FontWeight.Bold
+								)
+								Text(
+									text = "${objTok.getPlaceholder()} = $stringValueLabel",
+									style = MaterialTheme.typography.bodySmall,
+									color = if (objTok.boolIsUndefined) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+								)
+							}
+						}
+					}
+				}
+			}
+		},
+		confirmButton = {
+			TextButton(onClick = { onSelectToken("") }) {
+				Text(stringClearLabel)
+			}
+		},
+		dismissButton = {
+			TextButton(onClick = onDismiss) {
+				Text("Cancel")
+			}
+		}
+	)
 }
 
 private data class WallpaperPermissionItem(

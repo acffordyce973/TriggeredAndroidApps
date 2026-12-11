@@ -60,6 +60,7 @@ Add `https://github.com/acffordyce973/TriggeredAndroidApps` to Obtainium twice (
 ### 2. Triggered Live Wallpaper (`:wallpaper`)
 - **Triggers:** Time interval, screen rotation, foldable posture change, charging state change, double-tap, Quick Settings Tile, Next Wallpaper Tile.
 - **Conditions:** Orientation, Foldable posture, Charging state, Time range, Days of week, Months, Geofence (`Any` or specific).
+- **Per-Device Overlay Tokens:** Bind the wallpaper label overlay's **Position** (`TEXT` token: `top`, `center`/`middle`, `bottom`) and **Vertical Offset** (`NUMBER` token: `-150..300` dp) to per-device tokens for effortless multi-device config sharing.
 - **Cross-App Geofence Import:** Import Geofence tokens directly from Triggered Device Actions JSON backups (and vice versa).
 
 ---

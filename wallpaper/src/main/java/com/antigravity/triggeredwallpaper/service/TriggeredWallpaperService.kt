@@ -244,6 +244,13 @@ class TriggeredWallpaperService : WallpaperService() {
 				}
 			}
 
+			// Observe user tokens so per-device overlay position/offset edits redraw immediately
+			engineScope.launch {
+				objRepository.flowUserTokens.collectLatest {
+					syncBitmapsAndDraw(objRepository.flowSettings.value)
+				}
+			}
+
 			// Observe fold changes for immediate adaptation
 			engineScope.launch {
 				DeviceStateManager.flowFoldCondition.collectLatest {
@@ -622,9 +629,12 @@ class TriggeredWallpaperService : WallpaperService() {
 			val floatPillWidth = floatMeasuredWidth + (floatPillPaddingX * 2f)
 			val floatPillHeight = textPaint.textSize + (floatPillPaddingY * 2f)
 
-			val floatOffsetPx = objSettings.intOverlayVerticalOffsetDp.toFloat() * floatDensity
+			val listUserTokens = objRepository.flowUserTokens.value
+			val effectiveOverlayPos = objSettings.resolveEffectiveOverlayPosition(listUserTokens)
+			val intEffectiveOffsetDp = objSettings.resolveEffectiveOverlayOffsetDp(listUserTokens)
+			val floatOffsetPx = intEffectiveOffsetDp.toFloat() * floatDensity
 			val floatLeft = (intWidth.toFloat() - floatPillWidth) / 2f
-			val floatTop = when (objSettings.overlayPosition) {
+			val floatTop = when (effectiveOverlayPos) {
 				com.antigravity.triggeredwallpaper.model.OverlayPosition.TOP -> {
 					(48f * floatDensity) + floatOffsetPx
 				}

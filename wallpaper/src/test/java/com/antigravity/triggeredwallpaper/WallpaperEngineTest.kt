@@ -2,14 +2,17 @@ package com.antigravity.triggeredwallpaper
 
 import com.antigravity.triggeredwallpaper.engine.ConditionEvaluator
 import com.antigravity.triggeredwallpaper.engine.ConflictDetector
+import com.antigravity.triggeredwallpaper.model.AppSettings
 import com.antigravity.triggeredwallpaper.model.DeviceState
 import com.antigravity.triggeredwallpaper.model.FoldCondition
 import com.antigravity.triggeredwallpaper.model.FolderSet
 import com.antigravity.triggeredwallpaper.model.GeofenceArea
 import com.antigravity.triggeredwallpaper.model.GeofenceCondition
 import com.antigravity.triggeredwallpaper.model.OrientationCondition
+import com.antigravity.triggeredwallpaper.model.OverlayPosition
 import com.antigravity.triggeredwallpaper.model.TimeWindowCondition
 import com.antigravity.triggeredwallpaper.model.WallpaperTarget
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -104,5 +107,44 @@ class WallpaperEngineTest {
 			timeWindowCondition = TimeWindowCondition(true, 12, 0, 20, 0)
 		)
 		assertFalse(ConflictDetector.detectConflicts(listOf(objDayTime, objOverlapDayTime)).isEmpty())
+	}
+
+	@Test
+	fun testOverlayPositionAndOffsetResolveFromPerDeviceTokensWithFallbacks() {
+		val objPosTop = com.antigravity.triggeredcore.model.UserToken(
+			stringKey = "overlay_pos",
+			stringDisplayName = "Overlay Position",
+			enumType = com.antigravity.triggeredcore.model.TokenType.TEXT,
+			boolPerDevice = true,
+			stringTextValue = "Top"
+		)
+		val objPosMiddle = objPosTop.copy(stringTextValue = "middle")
+		val objPosUndefined = objPosTop.copy(boolIsUndefined = true, stringTextValue = "")
+		val objOffsetTok = com.antigravity.triggeredcore.model.UserToken(
+			stringKey = "overlay_offset",
+			stringDisplayName = "Overlay Offset",
+			enumType = com.antigravity.triggeredcore.model.TokenType.NUMBER,
+			boolPerDevice = true,
+			stringTextValue = "64"
+		)
+		val objOffsetOutOfRange = objOffsetTok.copy(stringTextValue = "500")
+		val objOffsetUndefined = objOffsetTok.copy(boolIsUndefined = true, stringTextValue = "")
+
+		val objSettings = AppSettings(
+			overlayPosition = OverlayPosition.BOTTOM,
+			stringOverlayPositionToken = "{overlay_pos}",
+			intOverlayVerticalOffsetDp = 12,
+			stringOverlayOffsetToken = "{overlay_offset}"
+		)
+
+		assertEquals(OverlayPosition.TOP, objSettings.resolveEffectiveOverlayPosition(listOf(objPosTop)))
+		assertEquals(OverlayPosition.CENTER, objSettings.resolveEffectiveOverlayPosition(listOf(objPosMiddle)))
+		assertEquals(OverlayPosition.BOTTOM, objSettings.resolveEffectiveOverlayPosition(listOf(objPosUndefined)))
+		assertEquals(OverlayPosition.BOTTOM, objSettings.resolveEffectiveOverlayPosition(emptyList()))
+
+		assertEquals(64, objSettings.resolveEffectiveOverlayOffsetDp(listOf(objOffsetTok)))
+		assertEquals(300, objSettings.resolveEffectiveOverlayOffsetDp(listOf(objOffsetOutOfRange)))
+		assertEquals(12, objSettings.resolveEffectiveOverlayOffsetDp(listOf(objOffsetUndefined)))
+		assertEquals(12, objSettings.resolveEffectiveOverlayOffsetDp(emptyList()))
 	}
 }
