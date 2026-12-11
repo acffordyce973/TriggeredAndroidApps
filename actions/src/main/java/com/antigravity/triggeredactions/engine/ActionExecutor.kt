@@ -190,11 +190,70 @@ object ActionExecutor {
 		}
 	}
 
+	/**
+	 * Determines whether audible sound playback should be suppressed based on current Do Not Disturb
+	 * interruption filter and ringer mode when [boolRespectDndAndSilent] is enabled.
+	 *
+	 * @param intDndFilter Current [NotificationManager.getCurrentInterruptionFilter] value.
+	 * @param intRingerMode Current [AudioManager.getRingerMode] value.
+	 * @param boolRespectDndAndSilent Whether the action respects DnD / Silent / Vibrate-only mode.
+	 * @return Human-readable suppression reason, or `null` if audible playback is allowed.
+	 */
+	fun evaluateSoundSuppressionReason(
+		intDndFilter: Int,
+		intRingerMode: Int,
+		boolRespectDndAndSilent: Boolean
+	): String? {
+		if (!boolRespectDndAndSilent) return null
+		if (intDndFilter == NotificationManager.INTERRUPTION_FILTER_PRIORITY ||
+			intDndFilter == NotificationManager.INTERRUPTION_FILTER_ALARMS ||
+			intDndFilter == NotificationManager.INTERRUPTION_FILTER_NONE
+		) {
+			return "Do Not Disturb active"
+		}
+		return when (intRingerMode) {
+			AudioManager.RINGER_MODE_SILENT -> "Silent mode active"
+			AudioManager.RINGER_MODE_VIBRATE -> "Vibrate-only mode active"
+			else -> null
+		}
+	}
+
 	private suspend fun executePlaySound(
 		objContext: Context,
 		objAction: SetAction.PlaySoundAction,
 		objEventContext: TriggerEventContext
 	): ActionStepOutcome {
+		val objAudioMgr = objContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+		val objNotifMgr = objContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+		val intDndFilter = runCatching { objNotifMgr?.currentInterruptionFilter }
+			.getOrNull() ?: NotificationManager.INTERRUPTION_FILTER_ALL
+		val intRingerMode = runCatching { objAudioMgr?.ringerMode }
+			.getOrNull() ?: AudioManager.RINGER_MODE_NORMAL
+
+		val stringSuppressionReason = evaluateSoundSuppressionReason(
+			intDndFilter = intDndFilter,
+			intRingerMode = intRingerMode,
+			boolRespectDndAndSilent = objAction.boolRespectDndAndSilent
+		)
+		if (stringSuppressionReason != null) {
+			if (intRingerMode == AudioManager.RINGER_MODE_VIBRATE &&
+				intDndFilter == NotificationManager.INTERRUPTION_FILTER_ALL &&
+				objAction.boolVibrate
+			) {
+				triggerVibration(objContext)
+				return ActionStepOutcome(
+					boolSuccess = true,
+					stringStepSummary = "Vibrated only ($stringSuppressionReason)",
+					objUpdatedContext = objEventContext
+				)
+			}
+			return ActionStepOutcome(
+				boolSuccess = true,
+				stringStepSummary = "Sound skipped ($stringSuppressionReason)",
+				objUpdatedContext = objEventContext
+			)
+		}
+
 		val objRepo = ActionsRepository.getInstance(objContext)
 		objRepo.ensureLoaded()
 		val objProfile = objAction.stringSoundProfileId.takeIf { it.isNotBlank() }?.let { stringId ->
@@ -202,7 +261,6 @@ object ActionExecutor {
 		}
 
 		val effectiveStream = objProfile?.audioStream ?: objAction.audioStream
-		val objAudioMgr = objContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 		val intStreamType = when (effectiveStream) {
 			AudioStreamTarget.ALARM -> AudioManager.STREAM_ALARM
 			AudioStreamTarget.NOTIFICATION -> AudioManager.STREAM_NOTIFICATION

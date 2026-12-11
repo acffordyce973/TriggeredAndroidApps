@@ -320,4 +320,59 @@ class NewFeaturesTest {
 		assertEquals("last_app", objDecoded.stringTokenKey)
 		assertEquals("{trigger_source:name}", objDecoded.stringValueTemplate)
 	}
+
+	@Test
+	fun testPlaySoundRespectDndAndSilentDefaultsAndSuppression() {
+		// Omitting boolRespectDndAndSilent in legacy JSON defaults to true
+		val objLegacySound = ActionsRepository.jsonSerializer.decodeFromString(
+			SetAction.serializer(),
+			"""{"type":"play_sound","boolVibrate":true}"""
+		) as SetAction.PlaySoundAction
+		assertTrue(objLegacySound.boolRespectDndAndSilent)
+
+		// DND active suppresses when enabled, allows when disabled
+		assertEquals(
+			"Do Not Disturb active",
+			com.antigravity.triggeredactions.engine.ActionExecutor.evaluateSoundSuppressionReason(
+				intDndFilter = android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY,
+				intRingerMode = android.media.AudioManager.RINGER_MODE_NORMAL,
+				boolRespectDndAndSilent = true
+			)
+		)
+		assertEquals(
+			null,
+			com.antigravity.triggeredactions.engine.ActionExecutor.evaluateSoundSuppressionReason(
+				intDndFilter = android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY,
+				intRingerMode = android.media.AudioManager.RINGER_MODE_NORMAL,
+				boolRespectDndAndSilent = false
+			)
+		)
+
+		// Silent & Vibrate ringer modes suppress when enabled
+		assertEquals(
+			"Silent mode active",
+			com.antigravity.triggeredactions.engine.ActionExecutor.evaluateSoundSuppressionReason(
+				intDndFilter = android.app.NotificationManager.INTERRUPTION_FILTER_ALL,
+				intRingerMode = android.media.AudioManager.RINGER_MODE_SILENT,
+				boolRespectDndAndSilent = true
+			)
+		)
+		assertEquals(
+			"Vibrate-only mode active",
+			com.antigravity.triggeredactions.engine.ActionExecutor.evaluateSoundSuppressionReason(
+				intDndFilter = android.app.NotificationManager.INTERRUPTION_FILTER_ALL,
+				intRingerMode = android.media.AudioManager.RINGER_MODE_VIBRATE,
+				boolRespectDndAndSilent = true
+			)
+		)
+		// Normal loud mode with DND off plays normally
+		assertEquals(
+			null,
+			com.antigravity.triggeredactions.engine.ActionExecutor.evaluateSoundSuppressionReason(
+				intDndFilter = android.app.NotificationManager.INTERRUPTION_FILTER_ALL,
+				intRingerMode = android.media.AudioManager.RINGER_MODE_NORMAL,
+				boolRespectDndAndSilent = true
+			)
+		)
+	}
 }

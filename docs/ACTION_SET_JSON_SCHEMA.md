@@ -101,7 +101,7 @@ Every action object **must** include `"type"`.
 
 | `"type"` | Fields & Defaults |
 | :--- | :--- |
-| `"play_sound"` | `stringSoundProfileId`: `""`, `audioStream`: `"ALARM"` \| `"NOTIFICATION"` \| `"MEDIA"` \| `"RING"`, `intVolumeOverridePercent`: `-1` (0..100 or -1 for unchanged), `boolVibrate`: `true`, `intMaxDurationSeconds`: `10` |
+| `"play_sound"` | `stringSoundProfileId`: `""`, `audioStream`: `"ALARM"` \| `"NOTIFICATION"` \| `"MEDIA"` \| `"RING"`, `intVolumeOverridePercent`: `-1` (0..100 or -1 for unchanged), `boolVibrate`: `true`, `boolRespectDndAndSilent`: `true` (default `true` when omitted), `intMaxDurationSeconds`: `10` |
 | `"send_notification"` | `stringTitleTemplate`: `""`, `stringMessageTemplate`: `""`, `boolHighPriority`: `true`, `boolAddCopyMatchButton`: `false`, `stringTapOpenUrlOrPackage`: `""`, `stringNotificationIdKey`: `""` (set matching ID across sets to overwrite instead of stacking; supports `{tokens}`) |
 | `"set_dnd"` | `targetMode`: `"OFF_ALLOW_ALL"` \| `"PRIORITY_ONLY"` \| `"ALARMS_ONLY"` \| `"TOTAL_SILENCE"`, `boolSetRingerLoudWhenOff`: `false` |
 | `"set_brightness"` | `boolAutoBrightness`: `false`, `intBrightnessPercent`: `50`, `stringBrightnessPercentToken`: `""` |

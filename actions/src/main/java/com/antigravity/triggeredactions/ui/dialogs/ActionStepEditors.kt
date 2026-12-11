@@ -241,6 +241,24 @@ fun ActionStepEditorCard(
 							onCheckedChange = { onUpdate(objAction.copy(boolVibrate = it)) }
 						)
 					}
+					Row(
+						modifier = Modifier.fillMaxWidth(),
+						verticalAlignment = Alignment.CenterVertically,
+						horizontalArrangement = Arrangement.SpaceBetween
+					) {
+						Column(modifier = Modifier.weight(1f)) {
+							Text("Respect Do Not Disturb / Silent Mode")
+							Text(
+								"Skips audible playback while Do Not Disturb, Silent, or Vibrate-only mode is active.",
+								style = MaterialTheme.typography.bodySmall,
+								color = MaterialTheme.colorScheme.onSurfaceVariant
+							)
+						}
+						Switch(
+							checked = objAction.boolRespectDndAndSilent,
+							onCheckedChange = { onUpdate(objAction.copy(boolRespectDndAndSilent = it)) }
+						)
+					}
 				}
 
 				is SetAction.SendNotificationAction -> {

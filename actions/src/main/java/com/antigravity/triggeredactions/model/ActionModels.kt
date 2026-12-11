@@ -731,6 +731,7 @@ sealed interface SetAction {
 		val intVolumeOverridePercent: Int = -1,
 		val stringVolumeOverrideToken: String = "",
 		val boolVibrate: Boolean = true,
+		val boolRespectDndAndSilent: Boolean = true,
 		val intMaxDurationSeconds: Int = 10
 	) : SetAction
 
