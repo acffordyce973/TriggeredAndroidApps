@@ -375,4 +375,32 @@ class NewFeaturesTest {
 			)
 		)
 	}
+
+	@Test
+	fun testNotificationProgressBarDefaultAndPreserveSetEnabledOnImport() {
+		// Legacy NotificationReceivedTrigger JSON without boolIgnoreProgressBar defaults to true
+		val objTrig = ActionsRepository.jsonSerializer.decodeFromString(
+			SetTrigger.serializer(),
+			"""{"type":"notification_received"}"""
+		) as SetTrigger.NotificationReceivedTrigger
+		assertTrue(objTrig.boolIgnoreOngoing)
+		assertTrue(objTrig.boolIgnoreProgressBar)
+
+		// Preserving local enabled/disabled state while overwriting set definition on import
+		val listLocal = listOf(
+			ActionSet(stringId = "s1", stringName = "Set One", stringDescription = "Old", boolIsEnabled = false),
+			ActionSet(stringId = "s2", stringName = "Set Two", stringDescription = "Old", boolIsEnabled = true)
+		)
+		val listImported = listOf(
+			ActionSet(stringId = "s1", stringName = "Set One", stringDescription = "Updated!", boolIsEnabled = true),
+			ActionSet(stringId = "s2", stringName = "Set Two", stringDescription = "Updated!", boolIsEnabled = false),
+			ActionSet(stringId = "s3", stringName = "Brand New", stringDescription = "New", boolIsEnabled = true)
+		)
+		val listMerged = ActionsRepository.preserveLocalActionSetEnabledStates(listImported, listLocal)
+		assertEquals(3, listMerged.size)
+		assertEquals("Updated!", listMerged[0].stringDescription)
+		assertFalse(listMerged[0].boolIsEnabled) // Preserved local false
+		assertTrue(listMerged[1].boolIsEnabled)  // Preserved local true
+		assertTrue(listMerged[2].boolIsEnabled)  // Brand-new set keeps imported true
+	}
 }

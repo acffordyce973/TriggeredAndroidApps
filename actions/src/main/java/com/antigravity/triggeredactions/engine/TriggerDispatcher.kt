@@ -731,7 +731,8 @@ object TriggerDispatcher {
 		stringTitle: String,
 		stringBody: String,
 		boolIsOngoing: Boolean,
-		boolIsGroupSummary: Boolean
+		boolIsGroupSummary: Boolean,
+		boolHasProgressBar: Boolean = false
 	) {
 		val stringResolvedApp = stringAppName.ifBlank { stringPackage }
 		val objBase = TriggerEventContext(
@@ -740,12 +741,14 @@ object TriggerDispatcher {
 			stringTriggerOption = stringResolvedApp,
 			stringTriggerTitle = stringTitle,
 			stringTriggerText = stringBody,
-			stringTriggerSource = stringPackage
+			stringTriggerSource = stringPackage,
+			stringTriggerSourceName = stringResolvedApp
 		)
 		val listUserTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
 		dispatchEvent(objContext, objBase) { objTrigger, objCtx ->
 			if (objTrigger is SetTrigger.NotificationReceivedTrigger) {
 				if (objTrigger.boolIgnoreOngoing && boolIsOngoing) return@dispatchEvent null
+				if (objTrigger.boolIgnoreProgressBar && boolHasProgressBar) return@dispatchEvent null
 				if (objTrigger.boolIgnoreGroupSummary && boolIsGroupSummary) return@dispatchEvent null
 				if (isPackageExcluded(stringPackage, objTrigger.stringExcludedPackages, listUserTokens)) return@dispatchEvent null
 				if (objTrigger.stringPackageFilter.isNotBlank()) {

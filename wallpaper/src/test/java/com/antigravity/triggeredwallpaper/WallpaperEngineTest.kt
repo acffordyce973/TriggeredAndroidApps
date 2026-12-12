@@ -147,4 +147,25 @@ class WallpaperEngineTest {
 		assertEquals(12, objSettings.resolveEffectiveOverlayOffsetDp(listOf(objOffsetUndefined)))
 		assertEquals(12, objSettings.resolveEffectiveOverlayOffsetDp(emptyList()))
 	}
+
+	@Test
+	fun testPreserveLocalFolderSetEnabledStatesOnImport() {
+		val listLocal = listOf(
+			FolderSet(stringId = "f1", stringName = "Home", boolIsEnabled = false, intIntervalMinutes = 30),
+			FolderSet(stringId = "f2", stringName = "Night", boolIsEnabled = true, intIntervalMinutes = 60)
+		)
+		val listImported = listOf(
+			FolderSet(stringId = "f1", stringName = "Home", boolIsEnabled = true, intIntervalMinutes = 15),
+			FolderSet(stringId = "f2", stringName = "Night", boolIsEnabled = false, intIntervalMinutes = 45),
+			FolderSet(stringId = "f3", stringName = "Travel", boolIsEnabled = true, intIntervalMinutes = 20)
+		)
+		val listMerged = com.antigravity.triggeredwallpaper.data.WallpaperRepository
+			.preserveLocalFolderSetEnabledStates(listImported, listLocal)
+		assertEquals(3, listMerged.size)
+		assertEquals(15, listMerged[0].intIntervalMinutes)
+		assertFalse(listMerged[0].boolIsEnabled)
+		assertEquals(45, listMerged[1].intIntervalMinutes)
+		assertTrue(listMerged[1].boolIsEnabled)
+		assertTrue(listMerged[2].boolIsEnabled)
+	}
 }

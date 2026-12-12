@@ -580,7 +580,12 @@ class ActionsRepository private constructor(private val appContext: Context) {
 				boolSameDevice = boolSameDevice,
 				boolKeepExistingLocalValues = boolKeepExistingPerDeviceValues
 			)
+			val listMergedSets = preserveLocalActionSetEnabledStates(
+				listImported = objNormalized.listActionSets,
+				listExistingLocal = _flowActionSets.value
+			)
 			val objApplied = objNormalized.copy(
+				listActionSets = listMergedSets,
 				listUserTokens = listMergedTokens,
 				listGeofences = projectGeofencesFromTokens(listMergedTokens),
 				listSoundProfiles = projectSoundsFromTokens(listMergedTokens),
@@ -1213,6 +1218,28 @@ class ActionsRepository private constructor(private val appContext: Context) {
 				listGeofences = listOf(objHomeGeo),
 				objSettings = AppSettings()
 			)
+		}
+
+		/**
+		 * Preserves each existing local [ActionSet]'s enabled/disabled state when importing a configuration,
+		 * while overwriting all other fields from [listImported] and keeping imported defaults for brand-new sets.
+		 *
+		 * @param listImported Action Sets decoded from the imported configuration JSON.
+		 * @param listExistingLocal Current local Action Sets on this device.
+		 * @return Imported Action Sets with local `boolIsEnabled` preserved for any matching existing sets.
+		 */
+		fun preserveLocalActionSetEnabledStates(
+			listImported: List<ActionSet>,
+			listExistingLocal: List<ActionSet>
+		): List<ActionSet> {
+			if (listExistingLocal.isEmpty()) return listImported
+			val mapExistingById = listExistingLocal.associate { it.stringId to it.boolIsEnabled }
+			val mapExistingByName = listExistingLocal.associate { it.stringName.trim().lowercase() to it.boolIsEnabled }
+			return listImported.map { objSet ->
+				val boolLocalEnabled = mapExistingById[objSet.stringId]
+					?: mapExistingByName[objSet.stringName.trim().lowercase()]
+				if (boolLocalEnabled != null) objSet.copy(boolIsEnabled = boolLocalEnabled) else objSet
+			}
 		}
 	}
 }

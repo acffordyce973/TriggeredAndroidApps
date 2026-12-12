@@ -457,6 +457,7 @@ sealed interface SetTrigger {
 		val bodyMatchMode: TextMatchMode = TextMatchMode.OTP_PRESET,
 		val stringBodyPattern: String = "",
 		val boolIgnoreOngoing: Boolean = true,
+		val boolIgnoreProgressBar: Boolean = true,
 		val boolIgnoreGroupSummary: Boolean = true
 	) : SetTrigger
 

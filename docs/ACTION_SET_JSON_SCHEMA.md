@@ -61,7 +61,7 @@ Every trigger object **must** include `"type"` (polymorphic class discriminator)
 | `"sms_received"` | `contactFilterMode`: `ContactFilterMode`, `stringSenderFilter`: `""`, `bodyMatchMode`: `TextMatchMode` (`"ANY"`), `stringBodyPattern`: `""` |
 | `"battery_status"` | `thresholdOperator`: `"DROPS_AT_OR_BELOW"` \| `"RISES_AT_OR_ABOVE"` \| `"EQUALS"`, `intBatteryPercent`: `20`, `stringBatteryPercentToken`: `""` (e.g. `"{max_battery}"`) |
 | `"charging_state"` | `boolOnChargingConnected`: `true`, `sourceFilter`: `"ANY"` \| `"AC"` \| `"USB"` \| `"WIRELESS"` \| `"DOCK"` |
-| `"notification_received"` | `stringPackageFilter`: `""`, `stringExcludedPackages`: `""` (CSV or `{app_list}`), `titleMatchMode`: `TextMatchMode`, `stringTitlePattern`: `""`, `bodyMatchMode`: `TextMatchMode` (`"OTP_PRESET"`), `stringBodyPattern`: `""`, `boolIgnoreOngoing`: `true`, `boolIgnoreGroupSummary`: `true` |
+| `"notification_received"` | `stringPackageFilter`: `""`, `stringExcludedPackages`: `""` (CSV or `{app_list}`), `titleMatchMode`: `TextMatchMode`, `stringTitlePattern`: `""`, `bodyMatchMode`: `TextMatchMode` (`"OTP_PRESET"`), `stringBodyPattern`: `""`, `boolIgnoreOngoing`: `true`, `boolIgnoreProgressBar`: `true`, `boolIgnoreGroupSummary`: `true` |
 | `"notification_dismissed"` | `stringPackageFilter`: `""`, `stringExcludedPackages`: `""`, `dismissReason`: `"ANY"` \| `"USER_DISMISSED"` \| `"USER_CLICKED"` \| `"APP_CANCELLED"`, `titleMatchMode`: `TextMatchMode`, `stringTitlePattern`: `""`, `bodyMatchMode`: `TextMatchMode`, `stringBodyPattern`: `""` |
 | `"device_booted"` | `intBootDelaySeconds`: `0` |
 | `"app_package_event"` | `boolOnInstalled`: `true`, `boolOnUpdated`: `true`, `boolOnRemoved`: `false`, `packageMatchMode`: `TextMatchMode`, `stringPackageFilter`: `""` |

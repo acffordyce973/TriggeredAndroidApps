@@ -66,7 +66,12 @@ class TriggeredNotificationListenerService : NotificationListenerService() {
 		val boolRedacted = isSystemRedactedPlaceholder(stringBody) || isSystemRedactedPlaceholder(stringTitle)
 		refreshActiveNotificationPackages(boolRedacted)
 
-		val boolOngoing = sbn.isOngoing || (objNotif.flags and Notification.FLAG_ONGOING_EVENT) != 0
+		val boolOngoing = sbn.isOngoing ||
+			(objNotif.flags and Notification.FLAG_ONGOING_EVENT) != 0 ||
+			(objNotif.flags and Notification.FLAG_FOREGROUND_SERVICE) != 0
+		val intProgressMax = objExtras?.getInt(Notification.EXTRA_PROGRESS_MAX, 0) ?: 0
+		val boolProgressIndeterminate = objExtras?.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false) ?: false
+		val boolHasProgressBar = intProgressMax > 0 || boolProgressIndeterminate
 		val boolSummary = (objNotif.flags and Notification.FLAG_GROUP_SUMMARY) != 0
 		val stringAppLabel = InstalledAppsRepository.getAppLabel(applicationContext, stringPkg)
 
@@ -78,7 +83,8 @@ class TriggeredNotificationListenerService : NotificationListenerService() {
 				stringTitle = stringTitle,
 				stringBody = stringBody,
 				boolIsOngoing = boolOngoing,
-				boolIsGroupSummary = boolSummary
+				boolIsGroupSummary = boolSummary,
+				boolHasProgressBar = boolHasProgressBar
 			)
 		}
 	}

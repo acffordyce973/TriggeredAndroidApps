@@ -652,6 +652,42 @@ fun TriggerEditorCard(
 						stringPattern = objTrigger.stringTitlePattern,
 						onChanged = { mode, pat -> onUpdate(objTrigger.copy(titleMatchMode = mode, stringTitlePattern = pat)) }
 					)
+					Row(
+						modifier = Modifier.fillMaxWidth(),
+						verticalAlignment = Alignment.CenterVertically,
+						horizontalArrangement = Arrangement.SpaceBetween
+					) {
+						Column(modifier = Modifier.weight(1f)) {
+							Text("Ignore Ongoing Notifications")
+							Text(
+								"Skips persistent/foreground-service notifications.",
+								style = MaterialTheme.typography.bodySmall,
+								color = MaterialTheme.colorScheme.onSurfaceVariant
+							)
+						}
+						Switch(
+							checked = objTrigger.boolIgnoreOngoing,
+							onCheckedChange = { onUpdate(objTrigger.copy(boolIgnoreOngoing = it)) }
+						)
+					}
+					Row(
+						modifier = Modifier.fillMaxWidth(),
+						verticalAlignment = Alignment.CenterVertically,
+						horizontalArrangement = Arrangement.SpaceBetween
+					) {
+						Column(modifier = Modifier.weight(1f)) {
+							Text("Ignore Progress Bar Notifications")
+							Text(
+								"Skips download, sync, or upload notifications showing a progress bar.",
+								style = MaterialTheme.typography.bodySmall,
+								color = MaterialTheme.colorScheme.onSurfaceVariant
+							)
+						}
+						Switch(
+							checked = objTrigger.boolIgnoreProgressBar,
+							onCheckedChange = { onUpdate(objTrigger.copy(boolIgnoreProgressBar = it)) }
+						)
+					}
 					if (boolShowAppPicker) {
 						InstalledAppPickerDialog(
 							onDismiss = { boolShowAppPicker = false },

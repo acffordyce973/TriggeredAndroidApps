@@ -348,7 +348,12 @@ class WallpaperRepository private constructor(private val appContext: Context) {
 					boolKeepExistingLocalValues = boolKeepExistingPerDeviceValues
 				)
 				val listProjectedGeos = projectGeofencesFromTokens(listMergedTokens)
+				val listMergedFolderSets = preserveLocalFolderSetEnabledStates(
+					listImported = objNormalized.listFolderSets,
+					listExistingLocal = _flowFolderSets.value
+				)
 				val objApplied = objNormalized.copy(
+					listFolderSets = listMergedFolderSets,
 					listUserTokens = listMergedTokens,
 					listGeofences = listProjectedGeos,
 					stringSourceDeviceId = getLocalDeviceId()
@@ -546,6 +551,28 @@ class WallpaperRepository private constructor(private val appContext: Context) {
 		fun getInstance(context: Context): WallpaperRepository {
 			return instance ?: synchronized(this) {
 				instance ?: WallpaperRepository(context.applicationContext).also { instance = it }
+			}
+		}
+
+		/**
+		 * Preserves each existing local [FolderSet]'s enabled/disabled state when importing a configuration,
+		 * while overwriting all other fields from [listImported] and keeping imported defaults for brand-new sets.
+		 *
+		 * @param listImported Folder Sets decoded from the imported configuration JSON.
+		 * @param listExistingLocal Current local Folder Sets on this device.
+		 * @return Imported Folder Sets with local `boolIsEnabled` preserved for any matching existing sets.
+		 */
+		fun preserveLocalFolderSetEnabledStates(
+			listImported: List<FolderSet>,
+			listExistingLocal: List<FolderSet>
+		): List<FolderSet> {
+			if (listExistingLocal.isEmpty()) return listImported
+			val mapExistingById = listExistingLocal.associate { it.stringId to it.boolIsEnabled }
+			val mapExistingByName = listExistingLocal.associate { it.stringName.trim().lowercase() to it.boolIsEnabled }
+			return listImported.map { objSet ->
+				val boolLocalEnabled = mapExistingById[objSet.stringId]
+					?: mapExistingByName[objSet.stringName.trim().lowercase()]
+				if (boolLocalEnabled != null) objSet.copy(boolIsEnabled = boolLocalEnabled) else objSet
 			}
 		}
 	}
