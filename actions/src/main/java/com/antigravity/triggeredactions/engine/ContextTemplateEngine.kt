@@ -74,9 +74,10 @@ object ContextTemplateEngine {
 		Pattern.CASE_INSENSITIVE
 	)
 
-	// Strict candidate shape: 4-8 digits, digit-hyphen-digit, or UPPERCASE-only alphanumeric hyphenated (e.g. G4K-912, G-482910)
+	// Strict candidate shape: 4-8 digits, digit-hyphen-digit, UPPERCASE-only alphanumeric hyphenated (e.g. G4K-912, G-482910),
+	// or 5-8 char strict UPPERCASE+digit mix (e.g. TYV0F, A7B9C) containing at least one uppercase letter and one digit.
 	private val regexOtpCandidate = Pattern.compile(
-		"(?<![\\dA-Za-z/_-])(?<!\\d\\.)(\\d{4,8}|\\d{3,4}-\\d{3,4}|[A-Z]{1,2}-\\d{4,8}|[A-Z0-9]{3,4}-[A-Z0-9]{3,4})(?![\\dA-Za-z/_-])(?!\\.\\w)"
+		"(?<![\\dA-Za-z/_-])(?<!\\d\\.)(\\d{4,8}|\\d{3,4}-\\d{3,4}|[A-Z]{1,2}-\\d{4,8}|[A-Z0-9]{3,4}-[A-Z0-9]{3,4}|(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\\d)[A-Z0-9]{5,8})(?![\\dA-Za-z/_-])(?!\\.\\w)"
 	)
 
 	/**
@@ -221,8 +222,13 @@ object ContextTemplateEngine {
 		while (objCandidateMatcher.find()) {
 			val stringToken = objCandidateMatcher.group(1) ?: continue
 			val intDigitCount = stringToken.count { it.isDigit() }
-			// Require at least 2 digits so words/identifiers like "PIN-1" or "AW26-A" are ignored
-			if (intDigitCount < 2) continue
+			val boolIsStrictUpperAlnumMix = !stringToken.contains('-') &&
+				stringToken.length in 5..8 &&
+				stringToken.all { it in 'A'..'Z' || it in '0'..'9' } &&
+				stringToken.any { it in 'A'..'Z' } &&
+				intDigitCount >= 1
+			// Require at least 2 digits unless token is a strict 5-8 char uppercase+digit OTP like "TYV0F"
+			if (intDigitCount < 2 && !boolIsStrictUpperAlnumMix) continue
 			// Filter standalone 4-digit plausible years (1990..2035) unless strong 4-digit PIN phrasing is right next to it
 			val intAsYear = stringToken.toIntOrNull()
 			val intPos = objCandidateMatcher.start()
@@ -779,7 +785,11 @@ object ContextTemplateEngine {
 				}
 				"Send SMS -> $stringDest"
 			}
-			is SetAction.SendWebhookAction -> if (objAction.boolIsDiscordFormat) "Discord Webhook" else "HTTP Webhook (${objAction.stringHttpMethod})"
+			is SetAction.SendWebhookAction -> if (objAction.boolIsDiscordFormat) {
+				"Discord (${objAction.discordFormat.stringLabel})"
+			} else {
+				"HTTP Webhook (${objAction.stringHttpMethod})"
+			}
 			is SetAction.ShareXUploadAction -> when (objAction.resolveEffectiveUploadMode()) {
 				com.antigravity.triggeredactions.model.ShareXUploadMode.AUTO_DETECT -> "ShareX Upload (Auto)"
 				com.antigravity.triggeredactions.model.ShareXUploadMode.FILE -> "ShareX Upload File"
@@ -806,6 +816,9 @@ object ContextTemplateEngine {
 				val stringKey = TokenKeyHelper.normalizeTokenKey(objAction.stringTokenKey)
 				val stringTarget = if (stringKey.isNotBlank()) "{$stringKey}" else "(Unset)"
 				"Set Token $stringTarget = ${objAction.stringValueTemplate.take(24).ifBlank { "(empty)" }}"
+			}
+			is SetAction.OpenUrlOrFileAction -> {
+				"Open: ${objAction.stringTargetTemplate.take(28).ifBlank { "(Unset)" }}"
 			}
 		}
 	}

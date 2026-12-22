@@ -51,6 +51,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.antigravity.triggeredactions.data.ActionsRepository
 import com.antigravity.triggeredactions.engine.ActionExecutor
 import com.antigravity.triggeredactions.engine.ContextTemplateEngine
+import com.antigravity.triggeredactions.model.DiscordMessageFormat
 import com.antigravity.triggeredactions.model.DndTargetMode
 import com.antigravity.triggeredactions.model.RingerModeFilter
 import com.antigravity.triggeredactions.model.SetAction
@@ -108,6 +109,7 @@ fun AddActionTypeDialog(
 			)
 		},
 		"Start App" to { SetAction.StartAppAction() },
+		"Open URL / File in Default App" to { SetAction.OpenUrlOrFileAction() },
 		"Start App Shortcut" to { SetAction.StartAppShortcutAction() },
 		"Start App Activity / OS App Settings" to { SetAction.StartAppActivityAction() },
 		"Wait / Delay (or Wait Until Call Ends)" to { SetAction.WaitDelayAction() },
@@ -545,10 +547,27 @@ fun ActionStepEditorCard(
 						}
 					}
 					if (objAction.boolIsDiscordFormat) {
+						Text("Discord Output Format:", style = MaterialTheme.typography.labelMedium)
+						FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+							DiscordMessageFormat.entries.forEach { enumFormat ->
+								FilterChip(
+									selected = objAction.discordFormat == enumFormat,
+									onClick = { onUpdate(objAction.copy(discordFormat = enumFormat)) },
+									label = { Text(enumFormat.stringLabel, style = MaterialTheme.typography.labelSmall) }
+								)
+							}
+						}
+						if (objAction.discordFormat != DiscordMessageFormat.EMBED) {
+							Text(
+								text = "Sends as regular Discord message text so <@user> / <@&role> pings trigger notifications.",
+								style = MaterialTheme.typography.bodySmall,
+								color = MaterialTheme.colorScheme.onSurfaceVariant
+							)
+						}
 						PlaceholderHintTextField(
 							stringValue = objAction.stringDiscordEmbedTitle,
 							onValueChange = { onUpdate(objAction.copy(stringDiscordEmbedTitle = it)) },
-							stringLabel = "Discord Embed Title (Optional)",
+							stringLabel = "Discord Title (Optional)",
 							stringExampleHint = "e.g. {set_name} — {trigger_option}",
 							boolSingleLine = true
 						)
@@ -941,6 +960,44 @@ fun ActionStepEditorCard(
 							boolShowTokenGuide = true
 						}
 					)
+				}
+
+				is SetAction.OpenUrlOrFileAction -> {
+					PlaceholderHintTextField(
+						stringValue = objAction.stringTargetTemplate,
+						onValueChange = { onUpdate(objAction.copy(stringTargetTemplate = it)) },
+						stringLabel = "URL, URI, or Local File Path",
+						stringExampleHint = "e.g. https://acf.me.uk, {action_upload_url}, or {trigger_source}",
+						boolSingleLine = true
+					)
+					val funcInsert: (String) -> Unit = { token ->
+						onUpdate(objAction.copy(stringTargetTemplate = objAction.stringTargetTemplate + token))
+					}
+					VariableTokenInsertRow(
+						onInsertToken = funcInsert,
+						onOpenTokenGuide = {
+							funcTokenInsertCallback = funcInsert
+							boolShowTokenGuide = true
+						}
+					)
+					Row(
+						modifier = Modifier.fillMaxWidth(),
+						verticalAlignment = Alignment.CenterVertically,
+						horizontalArrangement = Arrangement.SpaceBetween
+					) {
+						Column(modifier = Modifier.weight(1f)) {
+							Text("Always Show App Chooser")
+							Text(
+								"When off, opens directly in the default browser or file handler app.",
+								style = MaterialTheme.typography.bodySmall,
+								color = MaterialTheme.colorScheme.onSurfaceVariant
+							)
+						}
+						Switch(
+							checked = objAction.boolShowChooser,
+							onCheckedChange = { onUpdate(objAction.copy(boolShowChooser = it)) }
+						)
+					}
 				}
 			}
 		}

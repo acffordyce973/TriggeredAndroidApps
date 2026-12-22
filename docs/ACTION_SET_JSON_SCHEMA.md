@@ -108,13 +108,14 @@ Every action object **must** include `"type"`.
 | `"set_volume"` | `channel`: `"MEDIA"` \| `"NOTIFICATION"` \| `"ALARM"` \| `"RING"` \| `"CALL"`, `boolChangeChannelVolume`: `true`, `intVolumePercent`: `50`, `stringVolumePercentToken`: `""`, `ringerModeTarget`: `"ANY"` \| `"LOUD_NORMAL"` \| `"VIBRATE"` \| `"SILENT"` |
 | `"end_call"` | `longDelayBeforeEndMs`: `250` |
 | `"send_sms"` | `recipientMode`: `"TRIGGER_CALLER_OR_SENDER"` \| `"CUSTOM_NUMBER"`, `stringCustomPhoneNumber`: `""`, `stringMessageTemplate`: `""`, `intSubscriptionId`: `-1`, `intRecipientCooldownSeconds`: `60` |
-| `"send_webhook"` | `stringProfileId`: `""`, `stringCustomUrl`: `""`, `boolIsDiscordFormat`: `true`, `stringHttpMethod`: `"POST"`, `mapCustomHeaders`: `{}`, `stringBodyOrMessageTemplate`: `"{trigger_match}"`, `stringDiscordEmbedTitle`: `""`, `stringDiscordUsername`: `""` |
+| `"send_webhook"` | `stringProfileId`: `""`, `stringCustomUrl`: `""`, `boolIsDiscordFormat`: `true`, `discordFormat`: `"EMBED"` \| `"MARKDOWN"` \| `"STANDARD_LEGACY"`, `stringHttpMethod`: `"POST"`, `mapCustomHeaders`: `{}`, `stringBodyOrMessageTemplate`: `"{trigger_match}"`, `stringDiscordEmbedTitle`: `""`, `stringDiscordUsername`: `""` |
 | `"sharex_upload"` | `stringShareXProfileId`: `""`, `uploadMode`: `"AUTO_DETECT"` \| `"TEXT"` \| `"FILE"` (null falls back to `boolUploadFile`), `boolUploadFile`: `false`, `stringTextContentTemplate`: `"{trigger_text}"`, `stringTextFileNameTemplate`: `"snippet_{datetime}.txt"`, `stringFilePathOrDirectory`: `""` (blank in `AUTO_DETECT` uses `{trigger_source}`), `boolPickLatestFileInDir`: `false`, `boolCopyUrlToClipboard`: `true`, `boolNotifyOnComplete`: `true` |
 | `"start_app"` | `stringPackageName`: `""`, `boolClearTask`: `false` |
 | `"start_app_shortcut"` | `stringPackageName`: `""`, `stringShortcutLabel`: `""`, `stringIntentUri`: `""` |
 | `"start_app_activity"` | `systemPreset`: `"NONE_CUSTOM_COMPONENT"` \| `"APP_DETAILS_SETTINGS"` \| `"WIFI_SETTINGS"` \| `"BLUETOOTH_SETTINGS"` \| `"DND_SETTINGS"` \| `"NOTIFICATION_ACCESS_SETTINGS"` \| `"BATTERY_SAVER_SETTINGS"` \| `"TETHER_HOTSPOT_SETTINGS"` \| `"CUSTOM_URI_DEEPLINK"`, `stringTargetPackage`: `""`, `stringActivityClassName`: `""`, `stringCustomDataUri`: `""`, `mapExtras`: `{}` |
 | `"wait_delay"` | `intDelaySeconds`: `20`, `stringDelaySecondsToken`: `""`, `boolWaitUntilCallEndsFirst`: `false`, `intMaxCallWaitSeconds`: `120` |
 | `"set_token"` | `stringTokenKey`: `""` (must target a token with `boolIsWritable: true`), `stringValueTemplate`: `""` (supports `{tokens}`), `listWriteOperation`: `"REPLACE"` \| `"APPEND"` \| `"REMOVE"` (for `LIST` tokens) |
+| `"open_url_or_file"` | `stringTargetTemplate`: `""` (URL, URI, or local file path; supports `{tokens}`), `boolShowChooser`: `false` |
 
 ### Shared Enum Values
 - **`TextMatchMode`**: `"ANY"`, `"CONTAINS"`, `"EQUALS"`, `"WILDCARD"`, `"REGEX"`, `"OTP_PRESET"`

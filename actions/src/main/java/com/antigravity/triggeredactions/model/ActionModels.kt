@@ -801,6 +801,7 @@ sealed interface SetAction {
 		val stringProfileId: String = "",
 		val stringCustomUrl: String = "",
 		val boolIsDiscordFormat: Boolean = true,
+		val discordFormat: DiscordMessageFormat = DiscordMessageFormat.EMBED,
 		val stringHttpMethod: String = "POST",
 		val mapCustomHeaders: Map<String, String> = emptyMap(),
 		val stringBodyOrMessageTemplate: String = "{trigger_match}",
@@ -877,6 +878,24 @@ sealed interface SetAction {
 		val stringValueTemplate: String = "",
 		val listWriteOperation: TokenListWriteOperation = TokenListWriteOperation.REPLACE
 	) : SetAction
+
+	@Serializable
+	@SerialName("open_url_or_file")
+	data class OpenUrlOrFileAction(
+		override val stringId: String = UUID.randomUUID().toString(),
+		val stringTargetTemplate: String = "",
+		val boolShowChooser: Boolean = false
+	) : SetAction
+}
+
+/**
+ * Output formatting mode for Discord webhooks in [SetAction.SendWebhookAction].
+ */
+@Serializable
+enum class DiscordMessageFormat(val stringLabel: String) {
+	EMBED("Embed"),
+	MARKDOWN("Markdown"),
+	STANDARD_LEGACY("Standard / Legacy")
 }
 
 /**

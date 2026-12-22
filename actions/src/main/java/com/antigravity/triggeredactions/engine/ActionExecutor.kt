@@ -25,6 +25,8 @@ import android.telecom.TelecomManager
 import android.telephony.SmsManager
 import android.telephony.TelephonyManager
 import android.util.Log
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
 import com.antigravity.triggeredactions.data.ActionsRepository
 import com.antigravity.triggeredactions.model.AudioStreamTarget
@@ -129,6 +131,7 @@ object ActionExecutor {
 				is SetAction.StartAppActivityAction -> executeStartActivity(objContext, objAction, objEnrichedContext, stringSetName, stringSetDescription)
 				is SetAction.WaitDelayAction -> executeInlineWait(objContext, objAction, objEnrichedContext)
 				is SetAction.SetTokenAction -> executeSetToken(objContext, objAction, objEnrichedContext, stringSetName, stringSetDescription)
+				is SetAction.OpenUrlOrFileAction -> executeOpenUrlOrFile(objContext, objAction, objEnrichedContext, stringSetName, stringSetDescription)
 			}
 		} catch (objException: Exception) {
 			Log.e(
@@ -741,7 +744,8 @@ object ActionExecutor {
 				stringMessageContent = stringMsg,
 				stringEmbedTitle = stringEmbedTitle,
 				stringUsername = stringUser,
-				mapHeaders = mapCombinedHeaders
+				mapHeaders = mapCombinedHeaders,
+				discordFormat = objAction.discordFormat
 			)
 		} else {
 			val boolIsJsonTemplate = objAction.stringBodyOrMessageTemplate.trimStart().startsWith("{")
@@ -1145,6 +1149,84 @@ object ActionExecutor {
 			boolSuccess = boolOk,
 			stringStepSummary = stringSummary,
 			objUpdatedContext = objRefreshedCtx
+		)
+	}
+
+	private suspend fun executeOpenUrlOrFile(
+		objContext: Context,
+		objAction: SetAction.OpenUrlOrFileAction,
+		objEventContext: TriggerEventContext,
+		stringSetName: String,
+		stringSetDescription: String
+	): ActionStepOutcome {
+		val stringTarget = ContextTemplateEngine.renderTemplate(
+			stringTemplate = objAction.stringTargetTemplate,
+			objContext = objEventContext,
+			stringSetName = stringSetName,
+			stringSetDescription = stringSetDescription
+		).trim()
+
+		if (stringTarget.isEmpty()) {
+			return ActionStepOutcome(false, "Open URL/File failed: Target is empty", objEventContext)
+		}
+
+		val regexUriScheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:.*")
+		val intentView: Intent = when {
+			stringTarget.startsWith("content://", ignoreCase = true) -> {
+				val uriContent = Uri.parse(stringTarget)
+				val stringMime = runCatching { objContext.contentResolver.getType(uriContent) }.getOrNull()
+				Intent(Intent.ACTION_VIEW).apply {
+					if (!stringMime.isNullOrBlank()) {
+						setDataAndType(uriContent, stringMime)
+					} else {
+						data = uriContent
+					}
+					addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+				}
+			}
+			regexUriScheme.matches(stringTarget) -> {
+				Intent(Intent.ACTION_VIEW, Uri.parse(stringTarget))
+			}
+			else -> {
+				val fileLocal = File(stringTarget)
+				if (fileLocal.exists() && fileLocal.isFile) {
+					val uriFile = FileProvider.getUriForFile(
+						objContext,
+						"${objContext.packageName}.fileprovider",
+						fileLocal
+					)
+					val stringExt = fileLocal.extension.lowercase()
+					val stringMime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(stringExt) ?: "*/*"
+					Intent(Intent.ACTION_VIEW).apply {
+						setDataAndType(uriFile, stringMime)
+						addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+					}
+				} else if (stringTarget.contains('.') && !stringTarget.startsWith("/") && !stringTarget.contains(' ')) {
+					Intent(Intent.ACTION_VIEW, Uri.parse("https://$stringTarget"))
+				} else {
+					return ActionStepOutcome(
+						false,
+						"Open URL/File failed: File not found or invalid URL ($stringTarget)",
+						objEventContext
+					)
+				}
+			}
+		}
+
+		val intentLaunch = if (objAction.boolShowChooser) {
+			Intent.createChooser(intentView, "Open with")
+		} else {
+			intentView
+		}
+		val boolLaunched = BackgroundLaunchBridge.launchActivityFromBackground(
+			objContext,
+			intentLaunch,
+			"Open $stringTarget"
+		)
+		return ActionStepOutcome(
+			boolSuccess = boolLaunched,
+			stringStepSummary = if (boolLaunched) "Opened $stringTarget" else "Posted notification to open $stringTarget",
+			objUpdatedContext = objEventContext
 		)
 	}
 

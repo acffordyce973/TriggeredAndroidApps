@@ -1,6 +1,7 @@
 package com.antigravity.triggeredactions.network
 
 import android.util.Log
+import com.antigravity.triggeredactions.model.DiscordMessageFormat
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
@@ -50,12 +51,14 @@ object WebhookClient {
 		stringMessageContent: String,
 		stringEmbedTitle: String = "",
 		stringUsername: String = "",
-		mapHeaders: Map<String, String> = emptyMap()
+		mapHeaders: Map<String, String> = emptyMap(),
+		discordFormat: DiscordMessageFormat = DiscordMessageFormat.EMBED
 	): WebhookExecutionResult = withContext(Dispatchers.IO) {
 		val stringJsonBody = buildDiscordJsonPayload(
 			stringContent = stringMessageContent,
 			stringEmbedTitle = stringEmbedTitle,
-			stringUsername = stringUsername
+			stringUsername = stringUsername,
+			discordFormat = discordFormat
 		)
 
 		executeGenericWebhook(
@@ -70,35 +73,57 @@ object WebhookClient {
 	 * Constructs the JSON string body for a Discord webhook call.
 	 *
 	 * @param stringContent Primary content text.
-	 * @param stringEmbedTitle Optional embed title.
+	 * @param stringEmbedTitle Optional title text.
 	 * @param stringUsername Optional webhook username override.
+	 * @param discordFormat Output format (`EMBED`, `MARKDOWN`, or `STANDARD_LEGACY`).
 	 * @return Valid JSON string for Discord's webhook endpoint.
 	 */
 	fun buildDiscordJsonPayload(
 		stringContent: String,
 		stringEmbedTitle: String = "",
-		stringUsername: String = ""
+		stringUsername: String = "",
+		discordFormat: DiscordMessageFormat = DiscordMessageFormat.EMBED
 	): String {
 		val objPayload = buildJsonObject {
 			if (stringUsername.isNotBlank()) {
 				put("username", stringUsername)
 			}
-			if (stringEmbedTitle.isNotBlank()) {
-				put(
-					"embeds",
-					buildJsonArray {
-						add(
-							buildJsonObject {
-								put("title", stringEmbedTitle)
-								put("description", stringContent)
-								put("color", 0x38BDF8)
-								put("timestamp", Instant.now().toString())
+			when (discordFormat) {
+				DiscordMessageFormat.EMBED -> {
+					if (stringEmbedTitle.isNotBlank()) {
+						put(
+							"embeds",
+							buildJsonArray {
+								add(
+									buildJsonObject {
+										put("title", stringEmbedTitle)
+										put("description", stringContent)
+										put("color", 0x38BDF8)
+										put("timestamp", Instant.now().toString())
+									}
+								)
 							}
 						)
+					} else {
+						put("content", stringContent)
 					}
-				)
-			} else {
-				put("content", stringContent)
+				}
+				DiscordMessageFormat.MARKDOWN -> {
+					val stringFormatted = if (stringEmbedTitle.isNotBlank()) {
+						"## $stringEmbedTitle\n$stringContent"
+					} else {
+						stringContent
+					}
+					put("content", stringFormatted)
+				}
+				DiscordMessageFormat.STANDARD_LEGACY -> {
+					val stringFormatted = if (stringEmbedTitle.isNotBlank()) {
+						"> **$stringEmbedTitle**\n$stringContent"
+					} else {
+						stringContent
+					}
+					put("content", stringFormatted)
+				}
 			}
 		}
 		return objPayload.toString()

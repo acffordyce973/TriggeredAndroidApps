@@ -403,4 +403,41 @@ class NewFeaturesTest {
 		assertTrue(listMerged[1].boolIsEnabled)  // Preserved local true
 		assertTrue(listMerged[2].boolIsEnabled)  // Brand-new set keeps imported true
 	}
+
+	@Test
+	fun testOtpExtractsUppercaseAlphanumericCodeAndDiscordFormatsAndOpenUrlAction() {
+		// User-reported real-world security code message with 5-char uppercase alphanumeric code "TYV0F"
+		val stringMsg = "Don't share this code with anyone. Fraudsters can use it to access your account and place orders. Your security code is TYV0F. It's valid for 20 minutes."
+		val objOtpOutcome = ContextTemplateEngine.extractOtpFromText(stringMsg)
+		assertTrue(objOtpOutcome.boolMatched)
+		assertEquals("TYV0F", objOtpOutcome.stringPrimaryMatch)
+
+		// Ensure plain uppercase words without digits still do NOT match
+		val objNoCode = ContextTemplateEngine.extractOtpFromText("Your security code is FRAUD. Do not share.")
+		assertFalse(objNoCode.boolMatched)
+
+		// Discord Markdown & Standard/Legacy formats output plain content (so <@user> pings work)
+		val stringMdJson = com.antigravity.triggeredactions.network.WebhookClient.buildDiscordJsonPayload(
+			stringContent = "Code: 123456 <@123>",
+			stringEmbedTitle = "OTP Alert",
+			discordFormat = com.antigravity.triggeredactions.model.DiscordMessageFormat.MARKDOWN
+		)
+		assertTrue(stringMdJson.contains("\"content\":\"## OTP Alert\\nCode: 123456 <@123>\""))
+		assertFalse(stringMdJson.contains("\"embeds\""))
+
+		val stringLegacyJson = com.antigravity.triggeredactions.network.WebhookClient.buildDiscordJsonPayload(
+			stringContent = "Code: 123456 <@123>",
+			stringEmbedTitle = "OTP Alert",
+			discordFormat = com.antigravity.triggeredactions.model.DiscordMessageFormat.STANDARD_LEGACY
+		)
+		assertTrue(stringLegacyJson.contains("\"content\":\"> **OTP Alert**\\nCode: 123456 <@123>\""))
+		assertFalse(stringLegacyJson.contains("\"embeds\""))
+
+		// OpenUrlOrFileAction round-trip serialization
+		val objOpen = SetAction.OpenUrlOrFileAction(stringTargetTemplate = "{action_upload_url}", boolShowChooser = true)
+		val stringOpenJson = ActionsRepository.jsonSerializer.encodeToString(SetAction.serializer(), objOpen)
+		val objDecodedOpen = ActionsRepository.jsonSerializer.decodeFromString(SetAction.serializer(), stringOpenJson) as SetAction.OpenUrlOrFileAction
+		assertEquals("{action_upload_url}", objDecodedOpen.stringTargetTemplate)
+		assertTrue(objDecodedOpen.boolShowChooser)
+	}
 }
