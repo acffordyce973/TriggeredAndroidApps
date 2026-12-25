@@ -426,7 +426,9 @@ sealed interface SetTrigger {
 		val contactFilterMode: ContactFilterMode = ContactFilterMode.ANY,
 		val stringSenderFilter: String = "",
 		val bodyMatchMode: TextMatchMode = TextMatchMode.ANY,
-		val stringBodyPattern: String = ""
+		val stringBodyPattern: String = "",
+		val stringExcludedBodyPatterns: String = "",
+		val boolExcludedBodyCaseSensitive: Boolean = false
 	) : SetTrigger
 
 	@Serializable
@@ -456,6 +458,10 @@ sealed interface SetTrigger {
 		val stringTitlePattern: String = "",
 		val bodyMatchMode: TextMatchMode = TextMatchMode.OTP_PRESET,
 		val stringBodyPattern: String = "",
+		val stringExcludedTitlePatterns: String = "",
+		val boolExcludedTitleCaseSensitive: Boolean = false,
+		val stringExcludedBodyPatterns: String = "",
+		val boolExcludedBodyCaseSensitive: Boolean = false,
 		val boolIgnoreOngoing: Boolean = true,
 		val boolIgnoreProgressBar: Boolean = true,
 		val boolIgnoreGroupSummary: Boolean = true
@@ -806,6 +812,8 @@ sealed interface SetAction {
 		val mapCustomHeaders: Map<String, String> = emptyMap(),
 		val stringBodyOrMessageTemplate: String = "{trigger_match}",
 		val stringDiscordEmbedTitle: String = "",
+		val stringDiscordFooter: String = "",
+		val stringDiscordThumbnailUrl: String = "",
 		val stringDiscordUsername: String = ""
 	) : SetAction
 

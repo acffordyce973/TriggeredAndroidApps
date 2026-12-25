@@ -732,6 +732,18 @@ object ActionExecutor {
 				stringSetName,
 				stringSetDescription
 			)
+			val stringFooter = ContextTemplateEngine.renderTemplate(
+				objAction.stringDiscordFooter,
+				objEventContext,
+				stringSetName,
+				stringSetDescription
+			)
+			val stringThumbUrl = ContextTemplateEngine.renderTemplate(
+				objAction.stringDiscordThumbnailUrl,
+				objEventContext,
+				stringSetName,
+				stringSetDescription
+			)
 			val stringRawUser = objAction.stringDiscordUsername.ifBlank { objProfile?.stringDiscordUsername.orEmpty() }
 			val stringUser = ContextTemplateEngine.renderTemplate(
 				stringRawUser,
@@ -745,7 +757,9 @@ object ActionExecutor {
 				stringEmbedTitle = stringEmbedTitle,
 				stringUsername = stringUser,
 				mapHeaders = mapCombinedHeaders,
-				discordFormat = objAction.discordFormat
+				discordFormat = objAction.discordFormat,
+				stringFooterText = stringFooter,
+				stringThumbnailUrl = stringThumbUrl
 			)
 		} else {
 			val boolIsJsonTemplate = objAction.stringBodyOrMessageTemplate.trimStart().startsWith("{")

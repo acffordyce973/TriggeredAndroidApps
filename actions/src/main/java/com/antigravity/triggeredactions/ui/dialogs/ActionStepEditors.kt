@@ -571,6 +571,26 @@ fun ActionStepEditorCard(
 							stringExampleHint = "e.g. {set_name} — {trigger_option}",
 							boolSingleLine = true
 						)
+						PlaceholderHintTextField(
+							stringValue = objAction.stringDiscordFooter,
+							onValueChange = { onUpdate(objAction.copy(stringDiscordFooter = it)) },
+							stringLabel = "Discord Footer (Optional)",
+							stringExampleHint = if (objAction.discordFormat == DiscordMessageFormat.EMBED) {
+								"Blank = YYYY-MM-DD HH:MM:SS (supports {tokens})"
+							} else {
+								"Added in italics below message (supports {tokens})"
+							},
+							boolSingleLine = true
+						)
+						if (objAction.discordFormat == DiscordMessageFormat.EMBED) {
+							PlaceholderHintTextField(
+								stringValue = objAction.stringDiscordThumbnailUrl,
+								onValueChange = { onUpdate(objAction.copy(stringDiscordThumbnailUrl = it)) },
+								stringLabel = "Embed Thumbnail URL (Top-Right, Optional)",
+								stringExampleHint = "e.g. https://example.com/icon.png or {action_upload_url}",
+								boolSingleLine = true
+							)
+						}
 					}
 					PlaceholderHintTextField(
 						stringValue = objAction.stringBodyOrMessageTemplate,

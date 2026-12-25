@@ -334,6 +334,57 @@ object ContextTemplateEngine {
 		return objBuilder.toString()
 	}
 
+	/**
+	 * Evaluates whether [stringInput] matches ANY entry in a comma- or newline-separated wildcard exclusion
+	 * list (also expanding `{list_token}` / `{text_token}` references from [listUserTokens]).
+	 *
+	 * Patterns containing `*` or `?` are matched as glob wildcards against the full string (with `DOTALL`
+	 * so `*` crosses newlines); plain phrases without wildcards match as substrings.
+	 *
+	 * @param stringInput Notification title, notification body, or SMS body text.
+	 * @param stringExclusionList Comma/newline-separated wildcard phrases (e.g. `"*deal*, *gift*"`) or `{list_token}`.
+	 * @param boolCaseSensitive False (default) for case-insensitive matching; true for case-sensitive matching.
+	 * @param listUserTokens Available user tokens for `{token}` expansion.
+	 * @return True if [stringInput] should be excluded, false otherwise.
+	 */
+	fun matchesAnyWildcardExclusion(
+		stringInput: String,
+		stringExclusionList: String,
+		boolCaseSensitive: Boolean = false,
+		listUserTokens: List<UserToken> = emptyList()
+	): Boolean {
+		if (stringExclusionList.isBlank() || stringInput.isEmpty()) return false
+
+		val listRawEntries = if (listUserTokens.isNotEmpty() && stringExclusionList.contains('{')) {
+			TokenKeyHelper.expandCommaOrTokenPattern(stringExclusionList, listUserTokens)
+		} else {
+			stringExclusionList.split(',', '\n')
+		}.flatMap { it.split('\n') }
+			.map { it.trim() }
+			.filter { it.isNotEmpty() }
+
+		if (listRawEntries.isEmpty()) return false
+
+		val intRegexFlags = if (boolCaseSensitive) {
+			Pattern.DOTALL
+		} else {
+			Pattern.CASE_INSENSITIVE or Pattern.DOTALL
+		}
+
+		for (stringPattern in listRawEntries) {
+			val boolHit = if (stringPattern.contains('*') || stringPattern.contains('?')) {
+				val stringGlob = buildGlobRegex(stringPattern)
+				runCatching {
+					Pattern.compile(stringGlob, intRegexFlags).matcher(stringInput).matches()
+				}.getOrDefault(false)
+			} else {
+				stringInput.contains(stringPattern, ignoreCase = !boolCaseSensitive)
+			}
+			if (boolHit) return true
+		}
+		return false
+	}
+
 
 	// ---- Contact Filter Matching ----
 

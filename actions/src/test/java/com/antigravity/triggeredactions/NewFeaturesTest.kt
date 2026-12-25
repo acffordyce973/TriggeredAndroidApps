@@ -440,4 +440,55 @@ class NewFeaturesTest {
 		assertEquals("{action_upload_url}", objDecodedOpen.stringTargetTemplate)
 		assertTrue(objDecodedOpen.boolShowChooser)
 	}
+
+	@Test
+	fun testDiscordFooterThumbnailAndWildcardExclusions() {
+		// 1. Embed mode with blank footer uses YYYY-MM-DD HH:MM:SS (no ISO "timestamp") and supports top-right thumbnail
+		val stringEmbedDefault = com.antigravity.triggeredactions.network.WebhookClient.buildDiscordJsonPayload(
+			stringContent = "Hello",
+			stringEmbedTitle = "Alert",
+			discordFormat = com.antigravity.triggeredactions.model.DiscordMessageFormat.EMBED,
+			stringFooterText = "",
+			stringThumbnailUrl = "https://example.com/icon.png"
+		)
+		assertTrue(stringEmbedDefault.contains("\"footer\":{\"text\":\""))
+		assertTrue(Regex("\"footer\":\\{\"text\":\"\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\"\\}").containsMatchIn(stringEmbedDefault))
+		assertFalse(stringEmbedDefault.contains("\"timestamp\""))
+		assertTrue(stringEmbedDefault.contains("\"thumbnail\":{\"url\":\"https://example.com/icon.png\"}"))
+
+		// 2. Embed mode with custom footer uses custom text
+		val stringEmbedCustom = com.antigravity.triggeredactions.network.WebhookClient.buildDiscordJsonPayload(
+			stringContent = "Hello",
+			stringEmbedTitle = "Alert",
+			discordFormat = com.antigravity.triggeredactions.model.DiscordMessageFormat.EMBED,
+			stringFooterText = "acf-titan"
+		)
+		assertTrue(stringEmbedCustom.contains("\"footer\":{\"text\":\"acf-titan\"}"))
+
+		// 3. Markdown & Standard/Legacy append italicized footer only when provided (not auto-timestamped)
+		val stringMdFooter = com.antigravity.triggeredactions.network.WebhookClient.buildDiscordJsonPayload(
+			stringContent = "Body",
+			stringEmbedTitle = "Title",
+			discordFormat = com.antigravity.triggeredactions.model.DiscordMessageFormat.MARKDOWN,
+			stringFooterText = "My Footer"
+		)
+		assertTrue(stringMdFooter.contains("\"content\":\"## Title\\nBody\\n\\n*My Footer*\""))
+
+		val stringLegacyFooter = com.antigravity.triggeredactions.network.WebhookClient.buildDiscordJsonPayload(
+			stringContent = "Body",
+			stringEmbedTitle = "Title",
+			discordFormat = com.antigravity.triggeredactions.model.DiscordMessageFormat.STANDARD_LEGACY,
+			stringFooterText = "My Footer"
+		)
+		assertTrue(stringLegacyFooter.contains("\"content\":\"> **Title**\\nBody\\n\\n*My Footer*\""))
+
+		// 4. Wildcard title & message exclusions (user's exact PayPal deal/order example)
+		val stringNotifTitle = "Here's a deal you can't miss!"
+		val stringNotifBody = "Get 25% off your order when you pay by PayPal."
+		assertTrue(ContextTemplateEngine.matchesAnyWildcardExclusion(stringNotifTitle, "*deal*, *gift*", boolCaseSensitive = false))
+		assertTrue(ContextTemplateEngine.matchesAnyWildcardExclusion(stringNotifBody, "*order*", boolCaseSensitive = false))
+		assertFalse(ContextTemplateEngine.matchesAnyWildcardExclusion(stringNotifTitle, "*DEAL*", boolCaseSensitive = true))
+		assertTrue(ContextTemplateEngine.matchesAnyWildcardExclusion(stringNotifTitle, "*DEAL*", boolCaseSensitive = false))
+		assertFalse(ContextTemplateEngine.matchesAnyWildcardExclusion("Security code 123456", "*deal*, *gift*", boolCaseSensitive = false))
+	}
 }

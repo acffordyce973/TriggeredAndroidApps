@@ -567,6 +567,15 @@ fun TriggerEditorCard(
 						boolShowOtpPreset = true,
 						onChanged = { mode, pat -> onUpdate(objTrigger.copy(bodyMatchMode = mode, stringBodyPattern = pat)) }
 					)
+					WildcardExclusionListEditor(
+						stringLabel = "Exclude Messages (Wildcard List)",
+						stringPlaceholder = "e.g. *order*, *deal*, *unsubscribe* or {list_token}",
+						stringPatterns = objTrigger.stringExcludedBodyPatterns,
+						boolCaseSensitive = objTrigger.boolExcludedBodyCaseSensitive,
+						listAllUserTokens = listAllUserTokens,
+						onPatternsChanged = { onUpdate(objTrigger.copy(stringExcludedBodyPatterns = it)) },
+						onCaseSensitiveChanged = { onUpdate(objTrigger.copy(boolExcludedBodyCaseSensitive = it)) }
+					)
 				}
 
 				is SetTrigger.BatteryStatusTrigger -> {
@@ -651,6 +660,24 @@ fun TriggerEditorCard(
 						matchMode = objTrigger.titleMatchMode,
 						stringPattern = objTrigger.stringTitlePattern,
 						onChanged = { mode, pat -> onUpdate(objTrigger.copy(titleMatchMode = mode, stringTitlePattern = pat)) }
+					)
+					WildcardExclusionListEditor(
+						stringLabel = "Exclude Titles (Wildcard List)",
+						stringPlaceholder = "e.g. *deal*, *gift* or {list_token}",
+						stringPatterns = objTrigger.stringExcludedTitlePatterns,
+						boolCaseSensitive = objTrigger.boolExcludedTitleCaseSensitive,
+						listAllUserTokens = listAllUserTokens,
+						onPatternsChanged = { onUpdate(objTrigger.copy(stringExcludedTitlePatterns = it)) },
+						onCaseSensitiveChanged = { onUpdate(objTrigger.copy(boolExcludedTitleCaseSensitive = it)) }
+					)
+					WildcardExclusionListEditor(
+						stringLabel = "Exclude Messages (Wildcard List)",
+						stringPlaceholder = "e.g. *order*, *promo* or {list_token}",
+						stringPatterns = objTrigger.stringExcludedBodyPatterns,
+						boolCaseSensitive = objTrigger.boolExcludedBodyCaseSensitive,
+						listAllUserTokens = listAllUserTokens,
+						onPatternsChanged = { onUpdate(objTrigger.copy(stringExcludedBodyPatterns = it)) },
+						onCaseSensitiveChanged = { onUpdate(objTrigger.copy(boolExcludedBodyCaseSensitive = it)) }
 					)
 					Row(
 						modifier = Modifier.fillMaxWidth(),
@@ -1592,6 +1619,63 @@ private fun TextMatchEditorRow(
 					)
 				}
 			}
+		}
+	}
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WildcardExclusionListEditor(
+	stringLabel: String,
+	stringPlaceholder: String,
+	stringPatterns: String,
+	boolCaseSensitive: Boolean,
+	listAllUserTokens: List<UserToken>,
+	onPatternsChanged: (String) -> Unit,
+	onCaseSensitiveChanged: (Boolean) -> Unit
+) {
+	val listTextListTokens = remember(listAllUserTokens) {
+		listAllUserTokens.filter { it.enumType == TokenType.LIST && it.enumListItemKind == CoreListItemKind.TEXT }
+	}
+	Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+		OutlinedTextField(
+			value = stringPatterns,
+			onValueChange = onPatternsChanged,
+			label = { Text(stringLabel) },
+			placeholder = { Text(stringPlaceholder) },
+			supportingText = {
+				Text("Comma-separated phrases with * wildcard support (e.g. *deal*, *gift*) or {list_token}.")
+			},
+			singleLine = false,
+			maxLines = 3,
+			modifier = Modifier.fillMaxWidth()
+		)
+		if (listTextListTokens.isNotEmpty()) {
+			FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+				listTextListTokens.forEach { objListTok ->
+					val stringPh = objListTok.getPlaceholder()
+					FilterChip(
+						selected = stringPatterns.contains(stringPh, ignoreCase = true),
+						onClick = { onPatternsChanged(appendPackageToCsv(stringPatterns, stringPh)) },
+						label = { Text("+ $stringPh", style = MaterialTheme.typography.labelSmall) }
+					)
+				}
+			}
+		}
+		Row(
+			modifier = Modifier.fillMaxWidth(),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.SpaceBetween
+		) {
+			Text(
+				text = "Case-Sensitive Exclusion",
+				style = MaterialTheme.typography.bodySmall,
+				color = MaterialTheme.colorScheme.onSurfaceVariant
+			)
+			Switch(
+				checked = boolCaseSensitive,
+				onCheckedChange = onCaseSensitiveChanged
+			)
 		}
 	}
 }

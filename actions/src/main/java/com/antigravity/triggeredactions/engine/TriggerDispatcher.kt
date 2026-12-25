@@ -704,6 +704,15 @@ object TriggerDispatcher {
 					listUserTokens
 				)
 				if (!boolSenderOk) return@dispatchEvent null
+				if (ContextTemplateEngine.matchesAnyWildcardExclusion(
+						stringBody,
+						objTrigger.stringExcludedBodyPatterns,
+						objTrigger.boolExcludedBodyCaseSensitive,
+						listUserTokens
+					)
+				) {
+					return@dispatchEvent null
+				}
 				val objBodyMatch = ContextTemplateEngine.evaluateTextMatch(
 					stringBody,
 					objTrigger.bodyMatchMode,
@@ -756,6 +765,24 @@ object TriggerDispatcher {
 					if (listAllowed.isNotEmpty() && !listAllowed.any { it.equals(stringPackage, ignoreCase = true) }) {
 						return@dispatchEvent null
 					}
+				}
+				if (ContextTemplateEngine.matchesAnyWildcardExclusion(
+						stringTitle,
+						objTrigger.stringExcludedTitlePatterns,
+						objTrigger.boolExcludedTitleCaseSensitive,
+						listUserTokens
+					)
+				) {
+					return@dispatchEvent null
+				}
+				if (ContextTemplateEngine.matchesAnyWildcardExclusion(
+						stringBody,
+						objTrigger.stringExcludedBodyPatterns,
+						objTrigger.boolExcludedBodyCaseSensitive,
+						listUserTokens
+					)
+				) {
+					return@dispatchEvent null
 				}
 				val objTitleMatch = ContextTemplateEngine.evaluateTextMatch(
 					stringTitle,
