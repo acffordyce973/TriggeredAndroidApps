@@ -3,58 +3,41 @@ package com.antigravity.triggeredwallpaper.receiver
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.antigravity.triggeredwallpaper.data.WallpaperRepository
-import com.antigravity.triggeredwallpaper.engine.ConditionEvaluator
-import com.antigravity.triggeredwallpaper.engine.DeviceStateManager
-import com.antigravity.triggeredwallpaper.model.WallpaperTarget
 import com.antigravity.triggeredwallpaper.scheduler.WallpaperAlarmScheduler
-import com.antigravity.triggeredwallpaper.scheduler.WallpaperGeofenceScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
+/** Restores wallpaper schedules after system changes and handles due alarm deliveries. */
 class WallpaperAlarmReceiver : BroadcastReceiver() {
 
-	override fun onReceive(context: Context, intent: Intent) {
-		val stringAction = intent.action ?: return
-
-		if (stringAction == Intent.ACTION_BOOT_COMPLETED ||
-			stringAction == Intent.ACTION_MY_PACKAGE_REPLACED ||
-			stringAction == "android.intent.action.QUICKBOOT_POWERON"
-		) {
-			val repository = WallpaperRepository.getInstance(context)
-			val listGeos = repository.flowGeofences.value
-			val listSets = repository.flowFolderSets.value
-			WallpaperGeofenceScheduler.synchronizeGeofences(context, listGeos, listSets)
-			WallpaperAlarmScheduler.scheduleNextAlarm(context)
-			return
+	/**
+	 * Re-evaluates schedules only after the repository has loaded from disk.
+	 *
+	 * @param objContext Receiver context.
+	 * @param objIntent Internal alarm or system event.
+	 * @return Unit.
+	 */
+	override fun onReceive(objContext: Context, objIntent: Intent) {
+		when (objIntent.action) {
+			Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
+			"android.intent.action.QUICKBOOT_POWERON", Intent.ACTION_TIME_CHANGED,
+			Intent.ACTION_TIMEZONE_CHANGED, WallpaperAlarmScheduler.ACTION_ALARM_TRIGGER -> Unit
+			else -> return
 		}
-
-		if (stringAction == Intent.ACTION_POWER_CONNECTED || stringAction == Intent.ACTION_POWER_DISCONNECTED) {
-			val repository = WallpaperRepository.getInstance(context)
-			val objCurrentState = DeviceStateManager.getDeviceState(context)
-			val listSets = repository.flowFolderSets.value
-			val listGeos = repository.flowGeofences.value
-			val objHomeSet = ConditionEvaluator.evaluateMatchingSet(
-				objCurrentState,
-				WallpaperTarget.HOME,
-				listSets,
-				listGeos,
-				repository.flowSettings.value
-			)
-			if (objHomeSet?.boolChangeOnCharging != true) {
-				return
-			}
-		}
-
-		val asyncPendingResult = goAsync()
+		val objPending = goAsync()
+		val objApp = objContext.applicationContext
 		CoroutineScope(Dispatchers.IO).launch {
 			try {
-				WallpaperActionReceiver.advanceToNextImage(context, boolForceNext = true)
-			} catch (e: Exception) {
-				e.printStackTrace()
+				if (WallpaperRepository.getInstance(objApp).ensureLoaded()) {
+					WallpaperActionReceiver.advanceToNextImage(objApp, WallpaperRefreshTrigger.SCHEDULED)
+				}
+			} catch (objException: Exception) {
+				Log.e("WallpaperAlarmReceiver", "[WallpaperAlarmReceiver] Error handling wallpaper schedule - ${objException.javaClass.simpleName}: ${objException.message}")
 			} finally {
-				asyncPendingResult.finish()
+				objPending.finish()
 			}
 		}
 	}

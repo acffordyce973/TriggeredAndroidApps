@@ -18,6 +18,13 @@ class WallpaperGeofenceReceiver : BroadcastReceiver() {
 		private const val TAG = "WallpaperGeofenceReceiver"
 	}
 
+	/**
+	 * Processes a location transition and re-evaluates wallpaper rules.
+	 *
+	 * @param context Receiver context.
+	 * @param intent Geofencing delivery intent.
+	 * @return Unit.
+	 */
 	override fun onReceive(context: Context, intent: Intent) {
 		val geofencingEvent = try {
 			GeofencingEvent.fromIntent(intent)
@@ -45,7 +52,7 @@ class WallpaperGeofenceReceiver : BroadcastReceiver() {
 			val asyncPendingResult = goAsync()
 			CoroutineScope(Dispatchers.IO).launch {
 				try {
-					WallpaperActionReceiver.advanceToNextImage(context, boolForceNext = false)
+					WallpaperActionReceiver.advanceToNextImage(context, refreshTrigger = WallpaperRefreshTrigger.CONDITIONS)
 				} catch (e: Exception) {
 					Log.e(TAG, "Failed advancing image on geofence transition: ${e.message}", e)
 				} finally {

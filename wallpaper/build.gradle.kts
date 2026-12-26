@@ -17,6 +17,13 @@ if (fileKeystoreProps != null && fileKeystoreProps.exists()) {
 	fileKeystoreProps.inputStream().use { keystoreProperties.load(it) }
 }
 
+val boolHasReleaseSigning = fileKeystoreProps != null
+if (boolHasReleaseSigning) {
+	require(listOf("storeFile", "storePassword", "keyAlias", "keyPassword").all {
+		!keystoreProperties.getProperty(it).isNullOrBlank()
+	}) { "Release signing properties are incomplete." }
+}
+
 android {
 	namespace = "com.antigravity.triggeredwallpaper"
 	compileSdk = 36
@@ -24,13 +31,14 @@ android {
 		applicationId = "com.antigravity.triggeredwallpaper"
 		minSdk = 24
 		targetSdk = 36
-		versionCode = 182
-		versionName = "1.8.2"
+		versionCode = 183
+		versionName = "1.8.3"
+		testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 	}
 
 	signingConfigs {
 		create("release") {
-			if (keystoreProperties.containsKey("storeFile")) {
+			if (boolHasReleaseSigning) {
 				val stringStoreFile = keystoreProperties.getProperty("storeFile")
 				val fileStore = when {
 					rootProject.file(stringStoreFile).exists() -> rootProject.file(stringStoreFile)
@@ -40,23 +48,17 @@ android {
 				storePassword = keystoreProperties.getProperty("storePassword")
 				keyAlias = keystoreProperties.getProperty("keyAlias")
 				keyPassword = keystoreProperties.getProperty("keyPassword")
-			} else {
-				val debugSigning = signingConfigs.getByName("debug")
-				storeFile = debugSigning.storeFile
-				storePassword = debugSigning.storePassword
-				keyAlias = debugSigning.keyAlias
-				keyPassword = debugSigning.keyPassword
 			}
 		}
 	}
 
 	buildTypes {
 		debug {
-			signingConfig = signingConfigs.getByName("release")
+			if (boolHasReleaseSigning) signingConfig = signingConfigs.getByName("release")
 		}
 		release {
 			isMinifyEnabled = false
-			signingConfig = signingConfigs.getByName("release")
+			if (boolHasReleaseSigning) signingConfig = signingConfigs.getByName("release")
 			proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
 		}
 	}

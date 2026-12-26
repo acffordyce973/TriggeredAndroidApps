@@ -65,6 +65,79 @@ object TriggerDispatcher {
 		TriggeredExecutionService.enqueueActionSet(objContext, objSet, objManualContext)
 	}
 
+	/**
+	 * Evaluates an authenticated external request using the current rule and device conditions.
+	 *
+	 * @param objContext Android application context.
+	 * @param stringSetId Requested set ID, which takes precedence over the name.
+	 * @param stringSetName Unique configured name, used when no ID was supplied.
+	 * @return Unit. Unknown, disabled, and ineligible rules are ignored.
+	 */
+	suspend fun dispatchExternalInvocation(objContext: Context, stringSetId: String, stringSetName: String) {
+		val objRepo = ActionsRepository.getInstance(objContext)
+		objRepo.ensureLoaded()
+		val objSettings = objRepo.flowSettings.value
+		val objSet = findExternallyInvocableSet(
+			objSettings.boolMasterEngineEnabled, objRepo.flowActionSets.value, stringSetId, stringSetName
+		) ?: return
+
+		if (objSet.listConditions.any { it is SetCondition.GeofenceCondition }) {
+			DeviceStateCollector.ensureCachedLocationAvailable(objContext)
+		}
+		val objState = DeviceStateCollector.refreshDeviceState(objContext)
+		val listGeofences = objRepo.flowGeofences.value
+		val objEvent = enrichWithDeviceState(
+			TriggerEventContext(
+				stringTriggerType = "External Invocation",
+				stringTriggerSummary = "External Invocation",
+				stringTriggerOption = objSet.stringName
+			),
+			objState,
+			listGeofences
+		)
+		if (!ConditionEvaluator.evaluateSetConditions(
+				objSet, objState, listGeofences, objEvent, objSettings.boolIgnoreUnsupportedConditions,
+				objRepo.flowUserTokens.value
+			)
+		) return
+
+		// A location lookup may have suspended while the user paused or edited the rule.
+		if (!objRepo.flowSettings.value.boolMasterEngineEnabled ||
+			objRepo.flowActionSets.value.none { it == objSet }) return
+		val longNow = System.currentTimeMillis()
+		var boolClaimed = false
+		mapLastTriggeredAtMs.compute(objSet.stringId) { _, longPrevious ->
+			if (longPrevious == null || longNow - longPrevious >= objSet.intCooldownSeconds * 1000L) {
+				boolClaimed = true
+				longNow
+			} else {
+				longPrevious
+			}
+		}
+		if (boolClaimed) TriggeredExecutionService.enqueueActionSet(objContext, objSet, objEvent)
+	}
+
+	/**
+	 * Finds a locally authorized and enabled rule for an external request.
+	 *
+	 * @param boolMasterEnabled Whether the automation engine is active.
+	 * @param listSets Currently configured Action Sets.
+	 * @param stringSetId Requested ID.
+	 * @param stringSetName Name used only when the ID is blank.
+	 * @return Matching eligible [ActionSet], or null for missing or ambiguous matches.
+	 */
+	internal fun findExternallyInvocableSet(
+		boolMasterEnabled: Boolean, listSets: List<ActionSet>, stringSetId: String, stringSetName: String
+	): ActionSet? {
+		if (!boolMasterEnabled) return null
+		val objMatch = if (stringSetId.isNotBlank()) {
+			listSets.singleOrNull { it.stringId == stringSetId }
+		} else {
+			listSets.singleOrNull { stringSetName.isNotBlank() && it.stringName.equals(stringSetName, ignoreCase = true) }
+		}
+		return objMatch?.takeIf { it.boolIsEnabled && it.boolAllowExternalInvocation }
+	}
+
 
 	// ---- Live Device Snapshot Enrichment ----
 

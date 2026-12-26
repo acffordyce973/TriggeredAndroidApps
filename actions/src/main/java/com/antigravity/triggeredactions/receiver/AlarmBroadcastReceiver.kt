@@ -6,7 +6,6 @@ import android.content.Intent
 import android.util.Log
 import com.antigravity.triggeredactions.data.ActionsRepository
 import com.antigravity.triggeredactions.engine.TriggerDispatcher
-import com.antigravity.triggeredactions.model.SetTrigger
 import com.antigravity.triggeredactions.scheduler.ActionAlarmScheduler
 import com.antigravity.triggeredactions.service.TriggeredExecutionService
 import kotlinx.coroutines.CoroutineScope
@@ -18,6 +17,13 @@ import kotlinx.coroutines.launch
  */
 class AlarmBroadcastReceiver : BroadcastReceiver() {
 
+	/**
+	 * Dispatches a current scheduled alarm or a saved sequence continuation.
+	 *
+	 * @param objContext Receiver context.
+	 * @param objIntent Explicit alarm intent with its stored identity.
+	 * @return Unit.
+	 */
 	override fun onReceive(objContext: Context, objIntent: Intent) {
 		val stringAction = objIntent.action ?: return
 		val objAppCtx = objContext.applicationContext
@@ -56,15 +62,7 @@ class AlarmBroadcastReceiver : BroadcastReceiver() {
 				try {
 					val objRepo = ActionsRepository.getInstance(objAppCtx)
 					objRepo.ensureLoaded()
-					val objSet = objRepo.flowActionSets.value.find { it.stringId == stringSetId }
-					val objTrigger = objSet?.listTriggers
-						?.filterIsInstance<SetTrigger.TimeScheduleTrigger>()
-						?.find { it.stringId == stringTriggerId }
-
-					if (objSet != null && objSet.boolIsEnabled && objTrigger != null &&
-						objRepo.flowSettings.value.boolMasterEngineEnabled
-					) {
-						ActionAlarmScheduler.scheduleSingleNextOccurrence(objAppCtx, stringSetId, objTrigger)
+					if (ActionAlarmScheduler.advanceTimeAlarm(objAppCtx, objIntent)) {
 						TriggerDispatcher.onTimeAlarmFired(objAppCtx, stringSetId, stringTriggerId)
 					}
 				} catch (objException: Exception) {

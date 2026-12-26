@@ -15,22 +15,35 @@ class TriggeredWallpaperTileService : TileService() {
 
 	private val serviceScope = CoroutineScope(Dispatchers.Main)
 
+	/**
+	 * Reads the persisted override state before updating the tile.
+	 *
+	 * @return Unit.
+	 */
 	override fun onStartListening() {
 		super.onStartListening()
-		updateTileState()
+		serviceScope.launch {
+			WallpaperRepository.getInstance(applicationContext).ensureLoaded()
+			updateTileState()
+		}
 	}
 
+	/**
+	 * Toggles the override and refreshes the wallpaper after the change is saved.
+	 *
+	 * @return Unit.
+	 */
 	override fun onClick() {
 		super.onClick()
-		val repository = WallpaperRepository.getInstance(applicationContext)
-		val objCurrentSettings = repository.flowSettings.value
-		val boolNewActiveState = !objCurrentSettings.boolQuickTileActive
-
 		serviceScope.launch {
-			repository.updateAppSettings { current ->
-				current.copy(boolQuickTileActive = boolNewActiveState)
+			val objRepo = WallpaperRepository.getInstance(applicationContext)
+			if (!objRepo.ensureLoaded()) return@launch
+			val boolSaved = objRepo.updateAppSettings { it.copy(boolQuickTileActive = !it.boolQuickTileActive) }
+			if (boolSaved) {
+				WallpaperActionReceiver.advanceToNextImage(applicationContext)
+			} else {
+				android.widget.Toast.makeText(applicationContext, "Could not save wallpaper override", android.widget.Toast.LENGTH_LONG).show()
 			}
-			WallpaperActionReceiver.advanceToNextImage(applicationContext, boolForceNext = true)
 			updateTileState()
 		}
 	}

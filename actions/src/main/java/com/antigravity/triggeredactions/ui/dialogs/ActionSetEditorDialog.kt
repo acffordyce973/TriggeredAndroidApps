@@ -82,6 +82,7 @@ fun ActionSetEditorDialog(
 	var stringName by remember { mutableStateOf(objInitialSet?.stringName ?: "") }
 	var stringDescription by remember { mutableStateOf(objInitialSet?.stringDescription ?: "") }
 	var boolIsEnabled by remember { mutableStateOf(objInitialSet?.boolIsEnabled ?: true) }
+	var boolAllowExternalInvocation by remember { mutableStateOf(objInitialSet?.boolAllowExternalInvocation ?: false) }
 	var listTriggers by remember { mutableStateOf<List<SetTrigger>>(objInitialSet?.listTriggers ?: emptyList()) }
 	var conditionMatchMode by remember {
 		mutableStateOf(objInitialSet?.conditionMatchMode ?: ConditionMatchMode.ALL_AND)
@@ -143,6 +144,7 @@ fun ActionSetEditorDialog(
 												stringName = stringName.ifBlank { "Action Set" },
 												stringDescription = stringDescription.trim(),
 												boolIsEnabled = boolIsEnabled,
+												boolAllowExternalInvocation = boolAllowExternalInvocation,
 												listTriggers = listTriggers,
 												conditionMatchMode = conditionMatchMode,
 												listConditions = listConditions,
@@ -228,6 +230,17 @@ fun ActionSetEditorDialog(
 									)
 								}
 								Switch(checked = boolIsEnabled, onCheckedChange = { boolIsEnabled = it })
+							}
+
+							Row(
+								modifier = Modifier.fillMaxWidth(),
+								verticalAlignment = Alignment.CenterVertically
+							) {
+								Column(modifier = Modifier.weight(1f)) {
+									Text("Allow External Invocation", fontWeight = FontWeight.Bold)
+									Text("Authorized automation tools can request this set. Get the access key in Settings.", style = MaterialTheme.typography.bodySmall)
+								}
+								Switch(checked = boolAllowExternalInvocation, onCheckedChange = { boolAllowExternalInvocation = it })
 							}
 
 							OutlinedTextField(

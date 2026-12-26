@@ -19,10 +19,15 @@ class TriggeredWallpaperNextTileService : TileService() {
 		updateTileState()
 	}
 
+	/**
+	 * Selects the next image for the active wallpaper screens.
+	 *
+	 * @return Unit.
+	 */
 	override fun onClick() {
 		super.onClick()
 		serviceScope.launch {
-			WallpaperActionReceiver.advanceToNextImage(applicationContext, boolForceNext = true)
+			WallpaperActionReceiver.advanceToNextImage(applicationContext)
 			updateTileState()
 		}
 	}

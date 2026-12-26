@@ -21,6 +21,7 @@ import android.text.TextUtils
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.SurfaceHolder
+import androidx.core.content.ContextCompat
 import com.antigravity.triggeredwallpaper.data.ImageScanner
 import com.antigravity.triggeredwallpaper.data.WallpaperRepository
 import com.antigravity.triggeredwallpaper.engine.ConditionEvaluator
@@ -29,8 +30,8 @@ import com.antigravity.triggeredwallpaper.model.AppSettings
 import com.antigravity.triggeredwallpaper.model.WallpaperTarget
 import com.antigravity.triggeredwallpaper.notification.WallpaperNotificationManager
 import com.antigravity.triggeredwallpaper.receiver.WallpaperActionReceiver
+import com.antigravity.triggeredwallpaper.receiver.WallpaperRefreshTrigger
 import com.antigravity.triggeredwallpaper.scheduler.WallpaperAlarmScheduler
-import com.antigravity.triggeredwallpaper.scheduler.WallpaperGeofenceScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,6 +39,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -64,6 +66,48 @@ class TriggeredWallpaperService : WallpaperService() {
 	private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 	private var jobConfigurationChange: Job? = null
 
+	private val objRefreshEventsReceiver = object : BroadcastReceiver() {
+		/**
+		 * Reevaluates the active wallpaper once when the screen turns on or external power changes.
+		 *
+		 * @param context Broadcast context.
+		 * @param intent System power or screen event.
+		 * @return Unit.
+		 */
+		override fun onReceive(context: Context, intent: Intent) {
+			if (!isEngineActive()) return
+			val refreshTrigger = when (intent.action) {
+				Intent.ACTION_SCREEN_ON -> WallpaperRefreshTrigger.SCREEN_ON
+				Intent.ACTION_POWER_CONNECTED, Intent.ACTION_POWER_DISCONNECTED -> WallpaperRefreshTrigger.CHARGING
+				else -> return
+			}
+			serviceScope.launch(Dispatchers.IO) {
+				WallpaperActionReceiver.advanceToNextImage(applicationContext, refreshTrigger)
+			}
+		}
+	}
+
+	/**
+	 * Registers a single receiver for display-on and power events across wallpaper engines.
+	 *
+	 * @return Unit.
+	 */
+	override fun onCreate() {
+		super.onCreate()
+		val objRefreshFilter = IntentFilter().apply {
+			addAction(Intent.ACTION_SCREEN_ON)
+			addAction(Intent.ACTION_POWER_CONNECTED)
+			addAction(Intent.ACTION_POWER_DISCONNECTED)
+		}
+		ContextCompat.registerReceiver(this, objRefreshEventsReceiver, objRefreshFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
+	}
+
+	/**
+	 * Reevaluates rules after rotation or fold changes settle.
+	 *
+	 * @param newConfig Updated system configuration.
+	 * @return Unit.
+	 */
 	override fun onConfigurationChanged(newConfig: Configuration) {
 		super.onConfigurationChanged(newConfig)
 		// On rotation or fold state change, debounce to allow rotation animation to settle
@@ -71,6 +115,7 @@ class TriggeredWallpaperService : WallpaperService() {
 		jobConfigurationChange = serviceScope.launch(Dispatchers.IO) {
 			delay(400L)
 			val repository = WallpaperRepository.getInstance(applicationContext)
+			if (!repository.ensureLoaded()) return@launch
 			val objCurrentState = DeviceStateManager.getDeviceState(applicationContext)
 			val objSettings = repository.flowSettings.value
 			val listSets = repository.flowFolderSets.value
@@ -79,21 +124,39 @@ class TriggeredWallpaperService : WallpaperService() {
 			val boolChangeOnRotate = objHomeSet?.boolChangeOnRotate ?: false
 			val boolChangeOnFold = objHomeSet?.boolChangeOnFold ?: false
 			if (boolChangeOnRotate || boolChangeOnFold) {
-				WallpaperActionReceiver.advanceToNextImage(applicationContext, boolForceNext = true)
+				WallpaperActionReceiver.advanceToNextImage(applicationContext)
 			} else {
 				// Re-evaluate in case active rule/set changed (e.g. Portrait set vs Landscape set vs Folded set)
-				WallpaperActionReceiver.advanceToNextImage(applicationContext, boolForceNext = false)
+				WallpaperActionReceiver.advanceToNextImage(applicationContext, refreshTrigger = WallpaperRefreshTrigger.CONDITIONS)
 			}
 		}
 	}
 
+	/**
+	 * Restores wallpaper scheduling after the repository finishes loading.
+	 *
+	 * @param intent Optional service start intent.
+	 * @param flags Android start flags.
+	 * @param startId Start request ID.
+	 * @return Sticky service restart policy.
+	 */
 	override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-		WallpaperAlarmScheduler.scheduleNextAlarm(applicationContext)
-		WallpaperNotificationManager.showOrUpdateNotification(applicationContext)
+		serviceScope.launch(Dispatchers.IO) {
+			if (WallpaperRepository.getInstance(applicationContext).ensureLoaded()) {
+				WallpaperAlarmScheduler.scheduleNextAlarm(applicationContext)
+				WallpaperNotificationManager.showOrUpdateNotification(applicationContext)
+			}
+		}
 		return START_STICKY
 	}
 
+	/**
+	 * Unregisters refresh events and cancels service-owned work.
+	 *
+	 * @return Unit.
+	 */
 	override fun onDestroy() {
+		unregisterReceiver(objRefreshEventsReceiver)
 		super.onDestroy()
 		jobConfigurationChange?.cancel()
 		serviceScope.cancel()
@@ -128,7 +191,7 @@ class TriggeredWallpaperService : WallpaperService() {
 				val boolChangeOnDoubleTap = objHomeSet?.boolChangeOnDoubleTap ?: true
 				if (boolChangeOnDoubleTap) {
 					engineScope.launch(Dispatchers.IO) {
-						WallpaperActionReceiver.advanceToNextImage(applicationContext, boolForceNext = true)
+						WallpaperActionReceiver.advanceToNextImage(applicationContext)
 					}
 					return true
 				}
@@ -166,41 +229,11 @@ class TriggeredWallpaperService : WallpaperService() {
 						scheduleDelayedConditionCheck(1200L)
 					}
 					Intent.ACTION_SCREEN_ON -> {
-						val objSettings = objRepository.flowSettings.value
-						val objCurrentState = DeviceStateManager.getDeviceState(applicationContext)
-						val listSets = objRepository.flowFolderSets.value
-						val listGeos = objRepository.flowGeofences.value
-						val objHomeSet = ConditionEvaluator.evaluateMatchingSet(
-							objCurrentState,
-							WallpaperTarget.HOME,
-							listSets,
-							listGeos,
-							objSettings,
-							objRepository.flowUserTokens.value
-						)
-
-						val longNow = System.currentTimeMillis()
-						val intInterval = objHomeSet?.intIntervalMinutes ?: 0
-						val boolIntervalExpired = intInterval > 0 &&
-							objSettings.longLastHomeImageChangeMs > 0L &&
-							(longNow - objSettings.longLastHomeImageChangeMs >= intInterval * 60 * 1000L)
-
-						val boolChangeOnScreenOn = objHomeSet?.boolChangeOnScreenOn ?: false
-
-						if (boolIntervalExpired || boolChangeOnScreenOn) {
-							engineScope.launch(Dispatchers.IO) {
-								WallpaperActionReceiver.advanceToNextImage(applicationContext, boolForceNext = true)
-							}
-						} else if (boolPendingBitmapReload) {
+						if (boolPendingBitmapReload) {
 							boolPendingBitmapReload = false
-							engineScope.launch {
-								syncBitmapsAndDraw(objRepository.flowSettings.value, boolForceReload = true)
-							}
+							engineScope.launch { syncBitmapsAndDraw(objRepository.flowSettings.value, boolForceReload = true) }
 						} else if (boolIsVisible) {
 							drawFrame()
-							scheduleDelayedConditionCheck(400L)
-						} else {
-							scheduleDelayedConditionCheck(400L)
 						}
 					}
 					Intent.ACTION_SCREEN_OFF -> {
@@ -210,6 +243,12 @@ class TriggeredWallpaperService : WallpaperService() {
 			}
 		}
 
+		/**
+		 * Binds a wallpaper engine's broadcast listeners and repository observers.
+		 *
+		 * @param surfaceHolder Android surface holder for the engine.
+		 * @return Unit.
+		 */
 		override fun onCreate(surfaceHolder: SurfaceHolder?) {
 			super.onCreate(surfaceHolder)
 			listActiveEngines.add(this)
@@ -220,21 +259,10 @@ class TriggeredWallpaperService : WallpaperService() {
 				addAction(Intent.ACTION_SCREEN_ON)
 				addAction(Intent.ACTION_SCREEN_OFF)
 			}
-			val internalFilter = IntentFilter(ACTION_REFRESH_FRAME)
-			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-				registerReceiver(stateReceiver, systemFilter, Context.RECEIVER_EXPORTED)
-				registerReceiver(internalRefreshReceiver, internalFilter, Context.RECEIVER_NOT_EXPORTED)
-			} else {
-				registerReceiver(stateReceiver, systemFilter)
-				registerReceiver(internalRefreshReceiver, internalFilter)
-			}
-
-			// Schedule alarms, geofences, and notification once
-			WallpaperAlarmScheduler.scheduleNextAlarm(applicationContext)
-			WallpaperGeofenceScheduler.synchronizeGeofences(
-				applicationContext,
-				objRepository.flowGeofences.value,
-				objRepository.flowFolderSets.value
+			ContextCompat.registerReceiver(this@TriggeredWallpaperService, stateReceiver, systemFilter, ContextCompat.RECEIVER_EXPORTED)
+			ContextCompat.registerReceiver(
+				this@TriggeredWallpaperService, internalRefreshReceiver, IntentFilter(ACTION_REFRESH_FRAME),
+				ContextCompat.RECEIVER_NOT_EXPORTED
 			)
 
 			// Observe settings for live wallpaper updates
@@ -293,10 +321,12 @@ class TriggeredWallpaperService : WallpaperService() {
 				}
 			}
 
-			// If no current image selected yet and not preview, trigger first image selection
-			if (!isPreview && objRepository.flowSettings.value.stringCurrentHomeImageUri == null) {
+			if (!isPreview) {
 				engineScope.launch(Dispatchers.IO) {
-					WallpaperActionReceiver.advanceToNextImage(applicationContext, boolForceNext = false)
+					combine(objRepository.flowFolderSets, objRepository.flowUserTokens) { listSets, listTokens -> listSets to listTokens }
+						.collect {
+							WallpaperActionReceiver.advanceToNextImage(applicationContext, WallpaperRefreshTrigger.SCHEDULED)
+						}
 				}
 			}
 		}
@@ -321,39 +351,25 @@ class TriggeredWallpaperService : WallpaperService() {
 			bitmapCachedLock = null
 		}
 
+		/**
+		 * Redraws at visibility changes and catches up whichever screen has an overdue interval.
+		 *
+		 * @param visible Whether this engine's surface is visible.
+		 * @return Unit.
+		 */
 		override fun onVisibilityChanged(visible: Boolean) {
 			boolIsVisible = visible
-			if (visible) {
-				val objSettings = objRepository.flowSettings.value
-				val objCurrentState = DeviceStateManager.getDeviceState(applicationContext)
-				val listSets = objRepository.flowFolderSets.value
-				val listGeos = objRepository.flowGeofences.value
-				val objHomeSet = ConditionEvaluator.evaluateMatchingSet(
-					objCurrentState,
-					WallpaperTarget.HOME,
-					listSets,
-					listGeos,
-					objSettings,
-					objRepository.flowUserTokens.value
-				)
-				val longNow = System.currentTimeMillis()
-				val intInterval = objHomeSet?.intIntervalMinutes ?: 0
-				val boolIntervalExpired = intInterval > 0 &&
-					objSettings.longLastHomeImageChangeMs > 0L &&
-					(longNow - objSettings.longLastHomeImageChangeMs >= intInterval * 60 * 1000L)
-
-				if (boolIntervalExpired) {
-					engineScope.launch(Dispatchers.IO) {
-						WallpaperActionReceiver.advanceToNextImage(applicationContext, boolForceNext = true)
-					}
-				} else if (boolPendingBitmapReload) {
-					boolPendingBitmapReload = false
-					engineScope.launch {
-						syncBitmapsAndDraw(objRepository.flowSettings.value, boolForceReload = true)
-					}
-				} else {
-					drawFrame()
+			if (!visible) return
+			if (!isPreview) {
+				engineScope.launch(Dispatchers.IO) {
+					WallpaperActionReceiver.advanceToNextImage(applicationContext, WallpaperRefreshTrigger.SCHEDULED)
 				}
+			}
+			if (boolPendingBitmapReload) {
+				boolPendingBitmapReload = false
+				engineScope.launch { syncBitmapsAndDraw(objRepository.flowSettings.value, boolForceReload = true) }
+			} else {
+				drawFrame()
 			}
 		}
 
@@ -367,69 +383,13 @@ class TriggeredWallpaperService : WallpaperService() {
 			}
 		}
 
+		/**
+		 * Re-evaluates both active screens after an orientation or location update.
+		 *
+		 * @return Unit.
+		 */
 		private suspend fun checkAndReevaluateConditions() {
-			val objSettings = objRepository.flowSettings.value
-			val listSets = objRepository.flowFolderSets.value
-			val listGeos = objRepository.flowGeofences.value
-
-			val objCurrentState = DeviceStateManager.getDeviceState(applicationContext)
-
-			// Check Home screen match
-			val objMatchedHomeSet = ConditionEvaluator.evaluateMatchingSet(
-				objCurrentState,
-				WallpaperTarget.HOME,
-				listSets,
-				listGeos,
-				objSettings
-			)
-			val boolHomeSetChanged = objMatchedHomeSet?.stringId != objSettings.stringCurrentHomeSetId
-
-			val objCurrentHomeSet = listSets.find { it.stringId == objSettings.stringCurrentHomeSetId }
-			val boolHomeOrientationMismatch = objCurrentHomeSet != null &&
-				objCurrentHomeSet.orientationCondition != com.antigravity.triggeredwallpaper.model.OrientationCondition.ANY &&
-				objCurrentHomeSet.orientationCondition != objCurrentState.orientationCondition
-
-			val boolHomeFoldMismatch = objCurrentHomeSet != null &&
-				objCurrentHomeSet.foldCondition != com.antigravity.triggeredwallpaper.model.FoldCondition.ANY &&
-				objCurrentHomeSet.foldCondition != objCurrentState.foldCondition
-
-			// Check Lock screen match
-			val objMatchedLockSet = if (objSettings.boolSeparateHomeAndLock) {
-				ConditionEvaluator.evaluateMatchingSet(
-					objCurrentState,
-					WallpaperTarget.LOCK,
-					listSets,
-					listGeos,
-					objSettings
-				)
-			} else {
-				null
-			}
-			val boolLockSetChanged = if (objSettings.boolSeparateHomeAndLock) {
-				objMatchedLockSet?.stringId != objSettings.stringCurrentLockSetId
-			} else {
-				false
-			}
-
-			val objCurrentLockSet = if (objSettings.boolSeparateHomeAndLock) {
-				listSets.find { it.stringId == objSettings.stringCurrentLockSetId }
-			} else {
-				null
-			}
-			val boolLockOrientationMismatch = objCurrentLockSet != null &&
-				objCurrentLockSet.orientationCondition != com.antigravity.triggeredwallpaper.model.OrientationCondition.ANY &&
-				objCurrentLockSet.orientationCondition != objCurrentState.orientationCondition
-
-			val boolLockFoldMismatch = objCurrentLockSet != null &&
-				objCurrentLockSet.foldCondition != com.antigravity.triggeredwallpaper.model.FoldCondition.ANY &&
-				objCurrentLockSet.foldCondition != objCurrentState.foldCondition
-
-			if (boolHomeSetChanged || boolLockSetChanged || boolHomeOrientationMismatch || boolLockOrientationMismatch || boolHomeFoldMismatch || boolLockFoldMismatch) {
-				WallpaperActionReceiver.advanceToNextImage(
-					applicationContext,
-					boolForceNext = false
-				)
-			}
+			if (!isPreview) WallpaperActionReceiver.advanceToNextImage(applicationContext, WallpaperRefreshTrigger.CONDITIONS)
 		}
 
 		override fun onSurfaceChanged(holder: SurfaceHolder?, format: Int, width: Int, height: Int) {
@@ -485,7 +445,7 @@ class TriggeredWallpaperService : WallpaperService() {
 				} else {
 					// Image file was deleted or invalid; immediately advance to next valid image
 					engineScope.launch(Dispatchers.IO) {
-						WallpaperActionReceiver.advanceToNextImage(applicationContext, boolForceNext = true)
+						WallpaperActionReceiver.advanceToNextImage(applicationContext)
 					}
 					return
 				}
@@ -502,7 +462,7 @@ class TriggeredWallpaperService : WallpaperService() {
 				} else {
 					// Image file was deleted or invalid; immediately advance to next valid image
 					engineScope.launch(Dispatchers.IO) {
-						WallpaperActionReceiver.advanceToNextImage(applicationContext, boolForceNext = true)
+						WallpaperActionReceiver.advanceToNextImage(applicationContext)
 					}
 					return
 				}

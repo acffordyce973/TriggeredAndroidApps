@@ -32,23 +32,23 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', 'gradle/libs.versions.toml') }}
 
-      - name: Decode Signing Keystore
+      - name: Restore Release Signing Material
+        if: github.ref_type == 'tag'
         env:
-          ENCODED_STRING: ${{ secrets.KEYSTORE_KEY_BASE64 }}
-          SIGNING_KEY_STORE_PATH: ${{ secrets.KEYSTORE_KEY_PATH }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_KEY_BASE64 }}
+          KEYSTORE_PATH: ${{ secrets.KEYSTORE_KEY_PATH }}
+          PROPERTIES_BASE64: ${{ secrets.KEYSTORE_PROPERTIES_BASE64 }}
+          PROPERTIES_PATH: ${{ secrets.KEYSTORE_PROPERTIES_PATH }}
         run: |
-          if [ -n "$ENCODED_STRING" ] && [ -n "$SIGNING_KEY_STORE_PATH" ]; then
-            echo "$ENCODED_STRING" | base64 -d > "$SIGNING_KEY_STORE_PATH"
+          if [[ -z "$KEYSTORE_BASE64" || -z "$KEYSTORE_PATH" || -z "$PROPERTIES_BASE64" || -z "$PROPERTIES_PATH" ]]; then
+            echo "::error::Tagged builds require the release keystore, properties, and their configured paths."
+            exit 1
           fi
-
-      - name: Decode Signing Properties
-        env:
-          ENCODED_STRING: ${{ secrets.KEYSTORE_PROPERTIES_BASE64 }}
-          SIGNING_PROPERTIES_STORE_PATH: ${{ secrets.KEYSTORE_PROPERTIES_PATH }}
-        run: |
-          if [ -n "$ENCODED_STRING" ] && [ -n "$SIGNING_PROPERTIES_STORE_PATH" ]; then
-            echo "$ENCODED_STRING" | base64 -d > "$SIGNING_PROPERTIES_STORE_PATH"
-          fi
+          umask 077
+          mkdir -p "$(dirname -- "$KEYSTORE_PATH")" "$(dirname -- "$PROPERTIES_PATH")"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          printf '%s' "$PROPERTIES_BASE64" | base64 --decode > "$PROPERTIES_PATH"
+          test -s "$KEYSTORE_PATH" && test -s "$PROPERTIES_PATH"
 
       - name: Determine Build Targets
         id: targets
@@ -74,29 +74,66 @@ jobs:
             echo "version=dev" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Run Unit Tests
+      - name: Run Tests and Lint
         run: |
           chmod +x ./gradlew
-          ./gradlew :core:testDebugUnitTest :actions:testDebugUnitTest :wallpaper:testDebugUnitTest
+          ./gradlew :core:testDebugUnitTest :actions:testDebugUnitTest :wallpaper:testDebugUnitTest \
+            :actions:lintDebug :wallpaper:lintDebug :wallpaper:assembleDebugAndroidTest
+
+      - name: Build Debug APKs
+        if: github.ref_type != 'tag'
+        run: ./gradlew :actions:assembleDebug :wallpaper:assembleDebug
+
+      - name: Upload Debug APKs
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v6
+        with:
+          name: debug-apks
+          path: |
+            actions/build/outputs/apk/debug/actions-debug.apk
+            wallpaper/build/outputs/apk/debug/wallpaper-debug.apk
+          if-no-files-found: error
 
       - name: Build Triggered Device Actions Release APK
-        if: steps.targets.outputs.build_actions == 'true'
+        if: github.ref_type == 'tag' && steps.targets.outputs.build_actions == 'true'
+        env:
+          RELEASE_VERSION: ${{ steps.targets.outputs.version }}
         run: |
           ./gradlew :actions:assembleRelease
           mkdir -p release_apks
-          cp actions/build/outputs/apk/release/actions-release.apk "release_apks/TriggeredDeviceActions-${{ steps.targets.outputs.version }}.apk"
+          cp actions/build/outputs/apk/release/actions-release.apk "release_apks/TriggeredDeviceActions-$RELEASE_VERSION.apk"
 
       - name: Build Triggered Live Wallpaper Release APK
-        if: steps.targets.outputs.build_wallpaper == 'true'
+        if: github.ref_type == 'tag' && steps.targets.outputs.build_wallpaper == 'true'
+        env:
+          RELEASE_VERSION: ${{ steps.targets.outputs.version }}
         run: |
           ./gradlew :wallpaper:assembleRelease
           mkdir -p release_apks
-          cp wallpaper/build/outputs/apk/release/wallpaper-release.apk "release_apks/TriggeredLiveWallpaper-${{ steps.targets.outputs.version }}.apk"
+          cp wallpaper/build/outputs/apk/release/wallpaper-release.apk "release_apks/TriggeredLiveWallpaper-$RELEASE_VERSION.apk"
 
-      - name: List Release APKs
-        run: ls -la release_apks/
+      - name: Verify Release Signing Certificate
+        if: github.ref_type == 'tag'
+        env:
+          # SHA-256 of the signing certificate on both previously published APKs.
+          EXPECTED_SIGNER: bce6b9760ed149806352e73743dd59f19b63713f620f26624735979147bafa83
+        run: |
+          shopt -s nullglob
+          list_apks=(release_apks/*.apk)
+          list_apksigners=("${ANDROID_HOME:?}/build-tools/"*/apksigner)
+          (( ${#list_apks[@]} > 0 && ${#list_apksigners[@]} > 0 ))
+          file_apksigner="${list_apksigners[-1]}"
+          for file_apk in "${list_apks[@]}"; do
+            string_report=$("$file_apksigner" verify --print-certs "$file_apk")
+            string_signer=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print $NF }' <<< "$string_report")
+            if [[ "$string_signer" != "$EXPECTED_SIGNER" ]]; then
+              echo "::error::Unexpected signing certificate for $(basename -- "$file_apk")."
+              exit 1
+            fi
+          done
 
       - name: Upload Release APKs to Artifacts
+        if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v6
         with:
           name: release-apks

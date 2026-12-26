@@ -59,7 +59,7 @@
 
 	<application
 		android:name=".TriggeredActionsApp"
-		android:allowBackup="true"
+		android:allowBackup="false"
 		android:dataExtractionRules="@xml/data_extraction_rules"
 		android:fullBackupContent="@xml/backup_rules"
 		android:icon="@mipmap/ic_launcher"
@@ -147,13 +147,21 @@
 		<!-- Boot, Package Update & Timezone Receiver -->
 		<receiver
 			android:name=".receiver.BootAndSystemReceiver"
-			android:exported="true">
+			android:exported="false">
 			<intent-filter>
 				<action android:name="android.intent.action.BOOT_COMPLETED" />
 				<action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
 				<action android:name="android.intent.action.QUICKBOOT_POWERON" />
 				<action android:name="android.intent.action.TIME_SET" />
 				<action android:name="android.intent.action.TIMEZONE_CHANGED" />
+			</intent-filter>
+		</receiver>
+
+		<!-- Authenticated invocation from an opted-in automation tool -->
+		<receiver
+			android:name=".receiver.ExternalInvocationReceiver"
+			android:exported="true">
+			<intent-filter>
 				<action android:name="com.antigravity.triggeredactions.ACTION_EXTERNAL_TRIGGER" />
 			</intent-filter>
 		</receiver>

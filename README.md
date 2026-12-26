@@ -57,9 +57,20 @@ Add `https://github.com/acffordyce973/TriggeredAndroidApps` to Obtainium twice (
 - **Per-Set JSON Export, Import & AI Authoring:** Export any individual Action Set directly from its card as portable JSON (Copy or Share), and import shared or AI-authored sets via paste or `.json` file. See the complete AI-readable schema reference in [docs/ACTION_SET_JSON_SCHEMA.md](docs/ACTION_SET_JSON_SCHEMA.md).
 - **Safe Set Management:** Confirmation prompt ("Are you sure?") before deleting any Action Set or Wallpaper Folder Set.
 
+### External Invocation
+
+In the Action Set editor, enable **Allow External Invocation** for each set you want an automation tool to run. In **Settings → External Invocation**, copy the access key to your trusted automation tool. Send an explicit broadcast to `com.antigravity.triggeredactions/.receiver.ExternalInvocationReceiver` using the action `com.antigravity.triggeredactions.ACTION_EXTERNAL_TRIGGER` and the string extras `access_key` and `set_id`. A unique `set_name` can replace `set_id`. Update old integrations to use this receiver and provide the key.
+
+External runs respect the engine pause switch, the set’s enabled state, its conditions, and its cooldown. The access key stays local to the installation. Imports and duplicates require fresh per-set opt-in. Use **Revoke Key** to invalidate existing integrations, then copy a new key when needed.
+
+### Actions Backups
+
+Use **Settings → Backup & Restore** to export configurations. With **Include Webhook & ShareX Credentials** off, JSON exports remove integration endpoints, headers, query and form parameters, credential-bearing templates, and token values referenced from those fields. Restore the integration settings locally after import. Other free-form values remain part of the configuration. Actions uses manual JSON backups for rules and credentials.
+
 ### 2. Triggered Live Wallpaper (`:wallpaper`)
 - **Triggers:** Time interval, screen rotation, foldable posture change, charging state change, double-tap, Quick Settings Tile, Next Wallpaper Tile.
 - **Conditions:** Orientation, Foldable posture, Charging state, Time range, Days of week, Months, Geofence (`Any` or specific).
+- **Rotation:** Turn off **Randomize Image Selection** for ordered rotation. Separate home and lock screens track their own intervals. The final minute of a time window is included, with the next rule evaluated at the start of the following minute.
 - **Per-Device Overlay Tokens:** Bind the wallpaper label overlay's **Position** (`TEXT` token: `top`, `center`/`middle`, `bottom`) and **Vertical Offset** (`NUMBER` token: `-150..300` dp) to per-device tokens for effortless multi-device config sharing.
 - **Cross-App Geofence Import:** Import Geofence tokens directly from Triggered Device Actions JSON backups (and vice versa).
 
@@ -95,6 +106,10 @@ Add `https://github.com/acffordyce973/TriggeredAndroidApps` to Obtainium twice (
 | `INTERNET` | Loading OpenStreetMap tiles in the Geofence map picker |
 
 ---
+
+## Release Signing
+
+Tagged GitHub builds require the configured release keystore and signing properties. Before uploading, the workflow verifies each APK against the public signing certificate used on the published Actions and Wallpaper releases. Branch builds use debug APKs. Local debug builds use the configured signing key when available so they can update existing installations.
 
 ## 🛠️ Building Locally
 

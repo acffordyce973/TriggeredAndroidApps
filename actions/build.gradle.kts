@@ -17,6 +17,13 @@ if (fileKeystoreProps != null && fileKeystoreProps.exists()) {
 	fileKeystoreProps.inputStream().use { keystoreProperties.load(it) }
 }
 
+val boolHasReleaseSigning = fileKeystoreProps != null
+if (boolHasReleaseSigning) {
+	require(listOf("storeFile", "storePassword", "keyAlias", "keyPassword").all {
+		!keystoreProperties.getProperty(it).isNullOrBlank()
+	}) { "Release signing properties are incomplete." }
+}
+
 android {
 	namespace = "com.antigravity.triggeredactions"
 	compileSdk = 36
@@ -25,13 +32,13 @@ android {
 		applicationId = "com.antigravity.triggeredactions"
 		minSdk = 29
 		targetSdk = 34
-		versionCode = 1120
-		versionName = "1.12.0"
+		versionCode = 2000
+		versionName = "2.0.0"
 	}
 
 	signingConfigs {
 		create("release") {
-			if (keystoreProperties.containsKey("storeFile")) {
+			if (boolHasReleaseSigning) {
 				val stringStoreFile = keystoreProperties.getProperty("storeFile")
 				val fileStore = when {
 					rootProject.file(stringStoreFile).exists() -> rootProject.file(stringStoreFile)
@@ -41,23 +48,17 @@ android {
 				storePassword = keystoreProperties.getProperty("storePassword")
 				keyAlias = keystoreProperties.getProperty("keyAlias")
 				keyPassword = keystoreProperties.getProperty("keyPassword")
-			} else {
-				val objDebugSigning = signingConfigs.getByName("debug")
-				storeFile = objDebugSigning.storeFile
-				storePassword = objDebugSigning.storePassword
-				keyAlias = objDebugSigning.keyAlias
-				keyPassword = objDebugSigning.keyPassword
 			}
 		}
 	}
 
 	buildTypes {
 		debug {
-			signingConfig = signingConfigs.getByName("release")
+			if (boolHasReleaseSigning) signingConfig = signingConfigs.getByName("release")
 		}
 		release {
 			isMinifyEnabled = false
-			signingConfig = signingConfigs.getByName("release")
+			if (boolHasReleaseSigning) signingConfig = signingConfigs.getByName("release")
 			proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
 		}
 	}

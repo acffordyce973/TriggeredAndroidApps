@@ -44,6 +44,7 @@ import com.antigravity.triggeredactions.network.ShareXClient
 import com.antigravity.triggeredactions.network.WebhookClient
 import com.antigravity.triggeredactions.notification.ActionNotificationHelper
 import com.antigravity.triggeredcore.model.TokenKeyHelper
+import com.antigravity.triggeredcore.model.UserToken
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.delay
@@ -1095,32 +1096,40 @@ object ActionExecutor {
 	}
 
 	/**
+	 * Resolves the effective delay for both inline waits and alarm continuations.
+	 *
+	 * @param objAction Wait step with a literal duration or number token.
+	 * @param listTokens Current user tokens.
+	 * @return Non-negative delay in seconds, or null for a missing or invalid token.
+	 */
+	internal fun resolveWaitSeconds(objAction: SetAction.WaitDelayAction, listTokens: List<UserToken>): Int? {
+		if (objAction.stringDelaySecondsToken.isBlank()) return objAction.intDelaySeconds.coerceAtLeast(0)
+		val doubleDelay = TokenKeyHelper.resolveNumberToken(objAction.stringDelaySecondsToken, listTokens) ?: return null
+		return doubleDelay.takeIf { it.isFinite() }?.toInt()?.coerceAtLeast(0)
+	}
+
+	/**
 	 * Performs inline coroutine suspension for waits (`<= 45s`) and optional `boolWaitUntilCallEndsFirst` polling.
 	 *
 	 * @param objContext Android context.
 	 * @param objAction Wait action configuration.
 	 * @param objEventContext Current event context.
-	 * @return [ActionStepOutcome] once wait finishes.
+	 * @param intSecs Effective duration previously resolved from the configuration, or null for an unavailable token.
+	 * @return [ActionStepOutcome] once the wait finishes, or a failure for an unavailable token.
 	 */
 	suspend fun executeInlineWait(
 		objContext: Context,
 		objAction: SetAction.WaitDelayAction,
-		objEventContext: TriggerEventContext
+		objEventContext: TriggerEventContext,
+		intSecs: Int? = resolveWaitSeconds(objAction, ActionsRepository.getInstance(objContext).flowUserTokens.value)
 	): ActionStepOutcome {
+		if (intSecs == null) return ActionStepOutcome(
+			boolSuccess = false,
+			stringStepSummary = "Wait skipped: token ${objAction.stringDelaySecondsToken} is unavailable",
+			objUpdatedContext = objEventContext
+		)
 		if (objAction.boolWaitUntilCallEndsFirst) {
 			waitForPhoneCallIdle(objContext, objAction.intMaxCallWaitSeconds)
-		}
-		val intSecs = if (objAction.stringDelaySecondsToken.isNotBlank()) {
-			val listTokens = ActionsRepository.getInstance(objContext).flowUserTokens.value
-			val doubleResolved = TokenKeyHelper.resolveNumberToken(objAction.stringDelaySecondsToken, listTokens)
-				?: return ActionStepOutcome(
-					boolSuccess = false,
-					stringStepSummary = "Wait skipped: token ${objAction.stringDelaySecondsToken} is ${TokenKeyHelper.UNDEFINED_PLACEHOLDER}",
-					objUpdatedContext = objEventContext
-				)
-			doubleResolved.toInt().coerceAtLeast(0)
-		} else {
-			objAction.intDelaySeconds.coerceAtLeast(0)
 		}
 		if (intSecs > 0) {
 			delay(intSecs * 1000L)

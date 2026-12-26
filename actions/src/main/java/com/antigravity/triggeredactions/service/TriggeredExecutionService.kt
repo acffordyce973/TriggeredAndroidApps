@@ -21,12 +21,15 @@ import com.antigravity.triggeredactions.notification.ActionNotificationHelper
 import com.antigravity.triggeredactions.receiver.AlarmBroadcastReceiver
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -40,7 +43,8 @@ private data class SuspendedExecutionState(
 	val objActionSet: ActionSet,
 	val intNextActionIndex: Int,
 	val objEventContext: TriggerEventContext,
-	val listCompletedStepLogs: List<String>
+	val listCompletedStepLogs: List<String>,
+	val boolPriorStepsSuccessful: Boolean = true
 )
 
 /**
@@ -50,11 +54,14 @@ private data class SuspendedExecutionState(
 class TriggeredExecutionService : Service() {
 
 	private val objServiceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-	private val mapRunningJobs = ConcurrentHashMap<String, Job>()
+	private val setServiceJobs = mutableSetOf<Job>()
+	private var intLatestStartId = 0
+	private var boolDestroyed = false
 
 	override fun onBind(objIntent: Intent?): IBinder? = null
 
 	override fun onStartCommand(objIntent: Intent?, intFlags: Int, intStartId: Int): Int {
+		intLatestStartId = intStartId
 		promoteToForeground("Executing triggered actions...")
 
 		val stringCommand = objIntent?.getStringExtra(EXTRA_COMMAND).orEmpty()
@@ -83,7 +90,8 @@ class TriggeredExecutionService : Service() {
 						objSet = objSuspended.objActionSet,
 						intStartIndex = objSuspended.intNextActionIndex,
 						objInitialCtx = objSuspended.objEventContext,
-						listPriorLogs = objSuspended.listCompletedStepLogs
+						listPriorLogs = objSuspended.listCompletedStepLogs,
+						boolPriorStepsSuccessful = objSuspended.boolPriorStepsSuccessful
 					)
 				} else {
 					checkIdleAndStop()
@@ -116,108 +124,60 @@ class TriggeredExecutionService : Service() {
 		}
 	}
 
+	/**
+	 * Registers a service-owned sequence on the main thread before starting it.
+	 *
+	 * @param objSet Action Set to execute.
+	 * @param intStartIndex First step to run.
+	 * @param objInitialCtx Context for the first step.
+	 * @param listPriorLogs Completed step summaries from a continuation.
+	 * @param boolPriorStepsSuccessful Whether all previously completed steps succeeded.
+	 * @return Unit.
+	 */
 	private fun launchSequence(
 		objSet: ActionSet,
 		intStartIndex: Int,
 		objInitialCtx: TriggerEventContext,
-		listPriorLogs: List<String>
+		listPriorLogs: List<String>,
+		boolPriorStepsSuccessful: Boolean = true
 	) {
-		val stringJobKey = when (objSet.concurrencyPolicy) {
-			ConcurrencyPolicy.SKIP_IF_RUNNING -> {
-				val objExisting = mapRunningJobs[objSet.stringId]
-				if (objExisting != null && objExisting.isActive && intStartIndex == 0) {
-					checkIdleAndStop()
-					return
-				}
-				objSet.stringId
+		val objJob = registerSequence(
+			objServiceScope, applicationContext, objSet, intStartIndex, objInitialCtx, listPriorLogs,
+			boolPriorStepsSuccessful,
+			onStep = { intStep -> promoteToForeground("${objSet.stringName} (${intStep + 1}/${objSet.listActions.size})") },
+			onFinished = { objFinished ->
+				setServiceJobs.remove(objFinished)
+				if (!boolDestroyed) checkIdleAndStop()
 			}
-			ConcurrencyPolicy.RESTART_SEQUENCE -> {
-				mapRunningJobs.remove(objSet.stringId)?.cancel()
-				objSet.stringId
-			}
-			ConcurrencyPolicy.RUN_PARALLEL -> "${objSet.stringId}:${UUID.randomUUID()}"
+		)
+		if (objJob != null) {
+			setServiceJobs.add(objJob)
+		} else {
+			checkIdleAndStop()
 		}
-
-		val objJob = objServiceScope.launch {
-			val listStepLogs = listPriorLogs.toMutableList()
-			var objRunningCtx = objInitialCtx
-			var boolAllOk = true
-			var boolSuspendedToAlarm = false
-
-			try {
-				for (intIdx in intStartIndex until objSet.listActions.size) {
-					val objAction = objSet.listActions[intIdx]
-					promoteToForeground("${objSet.stringName} (${intIdx + 1}/${objSet.listActions.size})")
-
-					// Offload waits longer than 45 seconds to exact AlarmManager so deep Doze is respected cleanly
-					if (objAction is SetAction.WaitDelayAction && objAction.intDelaySeconds > 45) {
-						if (objAction.boolWaitUntilCallEndsFirst) {
-							ActionExecutor.waitForPhoneCallIdle(applicationContext, objAction.intMaxCallWaitSeconds)
-						}
-						listStepLogs.add("Scheduled wakeful wait (${objAction.intDelaySeconds}s)")
-						scheduleAlarmContinuation(
-							objContext = applicationContext,
-							objSet = objSet,
-							intNextIndex = intIdx + 1,
-							intDelaySeconds = objAction.intDelaySeconds,
-							objCtx = objRunningCtx,
-							listLogs = listStepLogs
-						)
-						boolSuspendedToAlarm = true
-						break
-					}
-
-					val objOutcome = ActionExecutor.executeSingleAction(
-						objContext = applicationContext,
-						objAction = objAction,
-						objEventContext = objRunningCtx,
-						stringSetId = objSet.stringId,
-						stringSetName = objSet.stringName,
-						stringSetDescription = objSet.stringDescription
-					)
-					objRunningCtx = objOutcome.objUpdatedContext
-					listStepLogs.add(objOutcome.stringStepSummary)
-					if (!objOutcome.boolSuccess) {
-						boolAllOk = false
-					}
-				}
-
-				if (!boolSuspendedToAlarm) {
-					val objRepo = ActionsRepository.getInstance(applicationContext)
-					objRepo.ensureLoaded()
-					ExecutionLogStore.getInstance(applicationContext).appendLogEntry(
-						ExecutionLogEntry(
-							stringSetId = objSet.stringId,
-							stringSetName = objSet.stringName,
-							stringTriggerSummary = objInitialCtx.stringTriggerSummary,
-							boolSuccess = boolAllOk,
-							listStepLogs = listStepLogs
-						),
-						intMaxEntries = objRepo.flowSettings.value.intMaxLogEntries
-					)
-				}
-			} catch (objCancel: CancellationException) {
-				throw objCancel
-			} catch (objException: Exception) {
-				Log.e(
-					TAG,
-					"[TriggeredExecutionService] Unexpected error in sequence ${objSet.stringName} - ${objException.javaClass.simpleName}: ${objException.message}"
-				)
-			} finally {
-				mapRunningJobs.remove(stringJobKey)
-				checkIdleAndStop()
-			}
-		}
-
-		mapRunningJobs[stringJobKey] = objJob
 	}
 
+	/**
+	 * Stops the foreground service when no sequence remains registered.
+	 *
+	 * @return Android service restart policy.
+	 */
 	private fun checkIdleAndStop(): Int {
-		if (mapRunningJobs.values.none { it.isActive }) {
+		if (setServiceJobs.isEmpty() && stopSelfResult(intLatestStartId)) {
 			stopForeground(STOP_FOREGROUND_REMOVE)
-			stopSelf()
 		}
 		return START_NOT_STICKY
+	}
+
+	/**
+	 * Cancels service-owned jobs when Android destroys the service.
+	 *
+	 * @return Unit.
+	 */
+	override fun onDestroy() {
+		boolDestroyed = true
+		objServiceScope.cancel()
+		super.onDestroy()
 	}
 
 	companion object {
@@ -229,6 +189,8 @@ class TriggeredExecutionService : Service() {
 		private const val EXTRA_CONTEXT_JSON = "extra_context_json"
 		private const val EXTRA_RESUME_TOKEN = "extra_resume_token"
 		private val objCheckpointLock = Any()
+		private val objMainHandler = Handler(Looper.getMainLooper())
+		private val mapRunningJobs = mutableMapOf<String, Job>()
 		private val objFallbackScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 		/**
@@ -288,85 +250,176 @@ class TriggeredExecutionService : Service() {
 					objSuspended.objActionSet,
 					objSuspended.intNextActionIndex,
 					objSuspended.objEventContext,
-					objSuspended.listCompletedStepLogs
+					objSuspended.listCompletedStepLogs,
+					objSuspended.boolPriorStepsSuccessful
 				)
 			}
 		}
 
+		/**
+		 * Runs a sequence in the process when Android restricts foreground service startup.
+		 *
+		 * @param objAppCtx Android application context.
+		 * @param objSet Action Set to execute.
+		 * @param intStartIndex First step to run.
+		 * @param objInitialCtx Context for the first step.
+		 * @param listPriorLogs Completed step summaries from a continuation.
+		 * @param boolPriorStepsSuccessful Whether all prior steps succeeded.
+		 * @return Unit.
+		 */
 		private fun executeSequenceDirectlyFallback(
 			objAppCtx: Context,
 			objSet: ActionSet,
 			intStartIndex: Int,
 			objInitialCtx: TriggerEventContext,
-			listPriorLogs: List<String>
+			listPriorLogs: List<String>,
+			boolPriorStepsSuccessful: Boolean = true
 		) {
-			objFallbackScope.launch {
-				val listStepLogs = listPriorLogs.toMutableList()
-				var objRunningCtx = objInitialCtx
-				var boolAllOk = true
-				var boolSuspendedToAlarm = false
-				try {
-					for (intIdx in intStartIndex until objSet.listActions.size) {
-						val objAction = objSet.listActions[intIdx]
-						if (objAction is SetAction.WaitDelayAction && objAction.intDelaySeconds > 45) {
-							if (objAction.boolWaitUntilCallEndsFirst) {
-								ActionExecutor.waitForPhoneCallIdle(objAppCtx, objAction.intMaxCallWaitSeconds)
-							}
-							listStepLogs.add("Scheduled wakeful wait (${objAction.intDelaySeconds}s)")
-							scheduleAlarmContinuation(
-								objContext = objAppCtx,
-								objSet = objSet,
-								intNextIndex = intIdx + 1,
-								intDelaySeconds = objAction.intDelaySeconds,
-								objCtx = objRunningCtx,
-								listLogs = listStepLogs
-							)
-							boolSuspendedToAlarm = true
-							break
-						}
-						val objOutcome = ActionExecutor.executeSingleAction(
-							objContext = objAppCtx,
-							objAction = objAction,
-							objEventContext = objRunningCtx,
-							stringSetId = objSet.stringId,
-							stringSetName = objSet.stringName,
-							stringSetDescription = objSet.stringDescription
-						)
-						objRunningCtx = objOutcome.objUpdatedContext
-						listStepLogs.add(objOutcome.stringStepSummary)
-						if (!objOutcome.boolSuccess) boolAllOk = false
-					}
-
-					if (!boolSuspendedToAlarm) {
-						val objRepo = ActionsRepository.getInstance(objAppCtx)
-						objRepo.ensureLoaded()
-						ExecutionLogStore.getInstance(objAppCtx).appendLogEntry(
-							ExecutionLogEntry(
-								stringSetId = objSet.stringId,
-								stringSetName = objSet.stringName,
-								stringTriggerSummary = objInitialCtx.stringTriggerSummary,
-								boolSuccess = boolAllOk,
-								listStepLogs = listStepLogs
-							),
-							intMaxEntries = objRepo.flowSettings.value.intMaxLogEntries
-						)
-					}
-				} catch (objException: Exception) {
-					Log.e(
-						TAG,
-						"[TriggeredExecutionService] Fallback execution failed for ${objSet.stringName} - ${objException.javaClass.simpleName}: ${objException.message}"
-					)
-				}
+			objMainHandler.post {
+				registerSequence(objFallbackScope, objAppCtx, objSet, intStartIndex, objInitialCtx, listPriorLogs, boolPriorStepsSuccessful)
 			}
 		}
 
+		/**
+		 * Registers a job before execution on the main thread, for foreground and fallback callers.
+		 *
+		 * @param objScope Lifecycle scope that owns the job.
+		 * @param objContext Application context.
+		 * @param objSet Action Set to execute.
+		 * @param intStartIndex First step to run.
+		 * @param objInitialCtx Context for the first step.
+		 * @param listPriorLogs Summaries of completed steps.
+		 * @param boolPriorStepsSuccessful Whether all prior steps succeeded.
+		 * @param onStep Progress callback receiving the zero-based step index.
+		 * @param onFinished Main-thread callback receiving the completed job.
+		 * @return Registered job, or null if the concurrency policy skipped it.
+		 */
+		private fun registerSequence(
+			objScope: CoroutineScope,
+			objContext: Context,
+			objSet: ActionSet,
+			intStartIndex: Int,
+			objInitialCtx: TriggerEventContext,
+			listPriorLogs: List<String>,
+			boolPriorStepsSuccessful: Boolean,
+			onStep: (Int) -> Unit = {},
+			onFinished: (Job) -> Unit = {}
+		): Job? {
+			val stringJobKey = when (objSet.concurrencyPolicy) {
+				ConcurrencyPolicy.SKIP_IF_RUNNING -> {
+					if (mapRunningJobs[objSet.stringId]?.isCompleted == false && intStartIndex == 0) return null
+					objSet.stringId
+				}
+				ConcurrencyPolicy.RESTART_SEQUENCE -> objSet.stringId
+				ConcurrencyPolicy.RUN_PARALLEL -> "${objSet.stringId}:${UUID.randomUUID()}"
+			}
+			val objJob = objScope.launch(start = CoroutineStart.LAZY) {
+				executeSequence(objContext, objSet, intStartIndex, objInitialCtx, listPriorLogs, boolPriorStepsSuccessful, onStep)
+			}
+			val objPrevious = mapRunningJobs.put(stringJobKey, objJob)
+			objJob.invokeOnCompletion {
+				objMainHandler.post {
+					if (mapRunningJobs[stringJobKey] === objJob) mapRunningJobs.remove(stringJobKey)
+					onFinished(objJob)
+				}
+			}
+			if (objSet.concurrencyPolicy == ConcurrencyPolicy.RESTART_SEQUENCE) objPrevious?.cancel()
+			objJob.start()
+			return objJob
+		}
+
+		/**
+		 * Executes and logs a sequence, using alarms only for resolved delays over 45 seconds.
+		 *
+		 * @param objContext Application context.
+		 * @param objSet Action Set to execute.
+		 * @param intStartIndex First step to run.
+		 * @param objInitialCtx Context for the first step.
+		 * @param listPriorLogs Completed step summaries from a continuation.
+		 * @param boolPriorStepsSuccessful Whether all prior steps succeeded.
+		 * @param onStep Callback receiving the zero-based index about to run.
+		 * @return Unit after completion or scheduling the next continuation.
+		 * @throws CancellationException If execution is cancelled.
+		 */
+		private suspend fun executeSequence(
+			objContext: Context,
+			objSet: ActionSet,
+			intStartIndex: Int,
+			objInitialCtx: TriggerEventContext,
+			listPriorLogs: List<String>,
+			boolPriorStepsSuccessful: Boolean,
+			onStep: (Int) -> Unit
+		) {
+			val objRepo = ActionsRepository.getInstance(objContext)
+			objRepo.ensureLoaded()
+			val listStepLogs = listPriorLogs.toMutableList()
+			var objRunningCtx = objInitialCtx
+			var boolAllOk = boolPriorStepsSuccessful
+			try {
+				for (intIdx in intStartIndex until objSet.listActions.size) {
+					onStep(intIdx)
+					val objAction = objSet.listActions[intIdx]
+					val objOutcome = if (objAction is SetAction.WaitDelayAction) {
+						val intDelay = ActionExecutor.resolveWaitSeconds(objAction, objRepo.flowUserTokens.value)
+						if (intDelay != null && intDelay > 45) {
+							if (objAction.boolWaitUntilCallEndsFirst) {
+								ActionExecutor.waitForPhoneCallIdle(objContext, objAction.intMaxCallWaitSeconds)
+							}
+							listStepLogs.add("Scheduled wakeful wait (${intDelay}s)")
+							scheduleAlarmContinuation(objContext, objSet, intIdx + 1, intDelay, objRunningCtx, listStepLogs, boolAllOk)
+							return
+						}
+						ActionExecutor.executeInlineWait(objContext, objAction, objRunningCtx, intDelay)
+					} else {
+						ActionExecutor.executeSingleAction(
+							objContext, objAction, objRunningCtx, objSet.stringId, objSet.stringName, objSet.stringDescription
+						)
+					}
+					objRunningCtx = objOutcome.objUpdatedContext
+					listStepLogs.add(objOutcome.stringStepSummary)
+					boolAllOk = boolAllOk && objOutcome.boolSuccess
+				}
+			} catch (objCancel: CancellationException) {
+				throw objCancel
+			} catch (objException: Exception) {
+				Log.e(TAG, "[TriggeredExecutionService] Error executing sequence - ${objException.javaClass.simpleName}: ${objException.message}")
+				listStepLogs.add("Sequence could not complete.")
+				boolAllOk = false
+			}
+			ExecutionLogStore.getInstance(objContext).appendLogEntry(
+				ExecutionLogEntry(
+					stringSetId = objSet.stringId,
+					stringSetName = objSet.stringName,
+					stringTriggerSummary = objInitialCtx.stringTriggerSummary,
+					boolSuccess = boolAllOk,
+					listStepLogs = listStepLogs
+				),
+				intMaxEntries = objRepo.flowSettings.value.intMaxLogEntries
+			)
+		}
+
+		/**
+		 * Saves the sequence checkpoint and schedules resumption after a long delay.
+		 *
+		 * @param objContext Application context.
+		 * @param objSet Action Set being executed.
+		 * @param intNextIndex First step to resume.
+		 * @param intDelaySeconds Resolved wait duration.
+		 * @param objCtx Current event context.
+		 * @param listLogs Completed step summaries.
+		 * @param boolPriorStepsSuccessful Whether completed steps succeeded.
+		 * @return Unit.
+		 * @throws IllegalStateException If the alarm service is unavailable.
+		 * @throws java.io.IOException If a checkpoint cannot be saved.
+		 */
 		private fun scheduleAlarmContinuation(
 			objContext: Context,
 			objSet: ActionSet,
 			intNextIndex: Int,
 			intDelaySeconds: Int,
 			objCtx: TriggerEventContext,
-			listLogs: List<String>
+			listLogs: List<String>,
+			boolPriorStepsSuccessful: Boolean
 		) {
 			val stringToken = UUID.randomUUID().toString()
 			val objCheckpoint = SuspendedExecutionState(
@@ -374,7 +427,8 @@ class TriggeredExecutionService : Service() {
 				objActionSet = objSet,
 				intNextActionIndex = intNextIndex,
 				objEventContext = objCtx,
-				listCompletedStepLogs = listLogs
+				listCompletedStepLogs = listLogs,
+				boolPriorStepsSuccessful = boolPriorStepsSuccessful
 			)
 			synchronized(objCheckpointLock) {
 				val dirWaits = File(objContext.filesDir, "pending_waits").apply { mkdirs() }
@@ -383,7 +437,7 @@ class TriggeredExecutionService : Service() {
 				)
 			}
 
-			val objAlarmMgr = objContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+			val objAlarmMgr = objContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: error("Alarm service is unavailable")
 			val intentResume = Intent(objContext, AlarmBroadcastReceiver::class.java).apply {
 				action = AlarmBroadcastReceiver.ACTION_RESUME_WAIT
 				putExtra(AlarmBroadcastReceiver.EXTRA_EXECUTION_TOKEN, stringToken)

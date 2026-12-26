@@ -20,6 +20,11 @@ class TriggeredActionsApp : Application() {
 
 	private val objAppScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+	/**
+	 * Starts automation schedulers from the last committed configuration.
+	 *
+	 * @return Unit.
+	 */
 	override fun onCreate() {
 		super.onCreate()
 		ActionNotificationHelper.ensureChannelsCreated(this)
@@ -33,11 +38,7 @@ class TriggeredActionsApp : Application() {
 				objConfig.objSettings.boolMasterEngineEnabled,
 				objConfig.listUserTokens
 			)
-			ActionAlarmScheduler.synchronizeTimeTriggers(
-				this,
-				objConfig.listActionSets,
-				objConfig.objSettings.boolMasterEngineEnabled
-			)
+			ActionAlarmScheduler.synchronizeTimeTriggers(this)
 			TriggeredMonitorService.synchronizeMonitorService(
 				this,
 				objConfig.listActionSets,
@@ -59,11 +60,7 @@ class TriggeredActionsApp : Application() {
 				objRepo.flowSettings.value.boolMasterEngineEnabled,
 				objRepo.flowUserTokens.value
 			)
-			ActionAlarmScheduler.synchronizeTimeTriggers(
-				this@TriggeredActionsApp,
-				objRepo.flowActionSets.value,
-				objRepo.flowSettings.value.boolMasterEngineEnabled
-			)
+			ActionAlarmScheduler.synchronizeTimeTriggers(this@TriggeredActionsApp)
 			TriggeredMonitorService.synchronizeMonitorService(
 				this@TriggeredActionsApp,
 				objRepo.flowActionSets.value,

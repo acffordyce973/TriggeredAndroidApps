@@ -24,6 +24,7 @@ import com.antigravity.triggeredactions.model.SoundSourceMode
 import com.antigravity.triggeredactions.model.SystemActivityPreset
 import com.antigravity.triggeredactions.model.TextMatchMode
 import com.antigravity.triggeredactions.model.WebhookProfile
+import com.antigravity.triggeredcore.data.writeAtomicConfig
 import com.antigravity.triggeredcore.model.CoreGeofenceData
 import com.antigravity.triggeredcore.model.CoreRingtoneType
 import com.antigravity.triggeredcore.model.CoreShareXData
@@ -39,8 +40,10 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -69,6 +72,13 @@ class ActionsRepository private constructor(private val appContext: Context) {
 
 	@Volatile
 	private var boolIsInitialized = false
+	@Volatile
+	private var boolConfigUnreadable = false
+
+	@Volatile
+	private var objCommittedConfig = ActionsConfigData()
+	private val objConfigErrors = MutableSharedFlow<String>(extraBufferCapacity = 1)
+	val flowConfigErrors = objConfigErrors.asSharedFlow()
 
 	private val _flowActionSets = MutableStateFlow<List<ActionSet>>(emptyList())
 	val flowActionSets: StateFlow<List<ActionSet>> = _flowActionSets.asStateFlow()
@@ -133,11 +143,9 @@ class ActionsRepository private constructor(private val appContext: Context) {
 				if (fileConfig.exists()) {
 					val stringJson = fileConfig.readText()
 					val objLoaded = jsonSerializer.decodeFromString<ActionsConfigData>(stringJson)
-					applyConfigToFlows(objLoaded)
+					publishConfig(normalizeAndMigrateConfig(objLoaded))
 				} else {
-					val objSampleConfig = buildDefaultSampleConfiguration()
-					saveConfigInternal(objSampleConfig)
-					applyConfigToFlows(objSampleConfig)
+					commitConfig(normalizeAndMigrateConfig(buildDefaultSampleConfiguration()), boolNotifySchedulers = false)
 				}
 				boolIsInitialized = true
 			} catch (objException: Exception) {
@@ -145,42 +153,61 @@ class ActionsRepository private constructor(private val appContext: Context) {
 					TAG,
 					"[ActionsRepository] Error loading config from ${fileConfig.absolutePath} - ${objException.javaClass.simpleName}: ${objException.message}"
 				)
+				boolConfigUnreadable = true
 				boolIsInitialized = true
+				objConfigErrors.tryEmit("Could not load the saved configuration. Restore a backup to replace it.")
 			}
 		}
 	}
 
-	private fun applyConfigToFlows(objData: ActionsConfigData) {
-		val objNormalized = normalizeAndMigrateConfig(objData)
-		_flowActionSets.value = objNormalized.listActionSets
-		_flowUserTokens.value = objNormalized.listUserTokens
-		_flowGeofences.value = objNormalized.listGeofences
-		_flowWebhookProfiles.value = objNormalized.listWebhookProfiles
-		_flowShareXProfiles.value = objNormalized.listShareXProfiles
-		_flowSoundProfiles.value = objNormalized.listSoundProfiles
-		_flowSettings.value = objNormalized.objSettings
+	/**
+	 * Publishes a committed configuration to the repository's public flows.
+	 *
+	 * @param objData Previously normalized and committed configuration.
+	 * @return Unit.
+	 */
+	private fun publishConfig(objData: ActionsConfigData) {
+		objCommittedConfig = objData
+		_flowActionSets.value = objData.listActionSets
+		_flowUserTokens.value = objData.listUserTokens
+		_flowGeofences.value = objData.listGeofences
+		_flowWebhookProfiles.value = objData.listWebhookProfiles
+		_flowShareXProfiles.value = objData.listShareXProfiles
+		_flowSoundProfiles.value = objData.listSoundProfiles
+		_flowSettings.value = objData.objSettings
 	}
 
-	private fun currentSnapshot(): ActionsConfigData {
-		return ActionsConfigData(
-			listActionSets = _flowActionSets.value,
-			listUserTokens = _flowUserTokens.value,
-			listGeofences = _flowGeofences.value,
-			listWebhookProfiles = _flowWebhookProfiles.value,
-			listShareXProfiles = _flowShareXProfiles.value,
-			listSoundProfiles = _flowSoundProfiles.value,
-			objSettings = _flowSettings.value,
-			stringSourceDeviceId = getLocalDeviceId()
+	/**
+	 * Reads the last committed configuration as a single snapshot for background scheduling.
+	 *
+	 * @return Published configuration after initialization.
+	 */
+	internal fun getCommittedConfig(): ActionsConfigData = objCommittedConfig
+
+	/**
+	 * Returns the committed snapshot stamped with this installation's ID.
+	 *
+	 * @return Complete [ActionsConfigData] for export or constructing an update.
+	 */
+	private fun currentSnapshot(): ActionsConfigData = objCommittedConfig.copy(stringSourceDeviceId = getLocalDeviceId())
+
+	/**
+	 * Updates token values and all projections in an immutable configuration.
+	 *
+	 * @param objData Base configuration.
+	 * @param listTokens Replacement list of user tokens.
+	 * @return Configuration containing the replacement tokens and their projected profiles.
+	 */
+	private fun updateTokenProjections(objData: ActionsConfigData, listTokens: List<UserToken>): ActionsConfigData {
+		return objData.copy(
+			listUserTokens = listTokens,
+			listGeofences = projectGeofencesFromTokens(listTokens),
+			listSoundProfiles = projectSoundsFromTokens(listTokens),
+			listWebhookProfiles = projectWebhooksFromTokens(listTokens),
+			listShareXProfiles = projectShareXFromTokens(listTokens)
 		)
 	}
 
-	private fun syncProjectedFlowsFromTokens(listTokens: List<UserToken>) {
-		_flowUserTokens.value = listTokens
-		_flowGeofences.value = projectGeofencesFromTokens(listTokens)
-		_flowSoundProfiles.value = projectSoundsFromTokens(listTokens)
-		_flowWebhookProfiles.value = projectWebhooksFromTokens(listTokens)
-		_flowShareXProfiles.value = projectShareXFromTokens(listTokens)
-	}
 
 	// ---- Unified User Tokens CRUD ----
 
@@ -188,10 +215,11 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	 * Inserts or updates a [UserToken] and synchronizes all projected typed profile lists and schedulers.
 	 *
 	 * @param objToken User token to save.
+	 * @return True if the configuration was saved.
 	 */
 	suspend fun saveUserToken(objToken: UserToken) = withContext(Dispatchers.IO) {
 		ensureLoaded()
-		val objSnapshot = objMutex.withLock {
+		objMutex.withLock {
 			val listCurrent = _flowUserTokens.value.toMutableList()
 			val intIndex = listCurrent.indexOfFirst { it.stringId == objToken.stringId }
 			val objClean = objToken.copy(stringKey = TokenKeyHelper.normalizeTokenKey(objToken.stringKey))
@@ -200,12 +228,8 @@ class ActionsRepository private constructor(private val appContext: Context) {
 			} else {
 				listCurrent.add(objClean)
 			}
-			syncProjectedFlowsFromTokens(listCurrent)
-			val objUpdated = currentSnapshot()
-			saveConfigInternal(objUpdated)
-			objUpdated
+			commitConfig(updateTokenProjections(currentSnapshot(), listCurrent))
 		}
-		notifySchedulers(objSnapshot)
 	}
 
 	/**
@@ -229,30 +253,25 @@ class ActionsRepository private constructor(private val appContext: Context) {
 			return@withContext false to "No target token selected."
 		}
 
-		var pairOutcome: Pair<Boolean, String> = false to "Unknown error."
-		val objSnapshot = objMutex.withLock {
+		objMutex.withLock {
 			val listCurrent = _flowUserTokens.value.toMutableList()
 			val intIndex = listCurrent.indexOfFirst { it.stringKey.equals(stringCleanKey, ignoreCase = true) }
 			if (intIndex < 0) {
-				pairOutcome = false to "Token '{$stringCleanKey}' not found."
-				return@withLock null
+				return@withLock false to "Token '{$stringCleanKey}' not found."
 			}
 			val objExisting = listCurrent[intIndex]
 			if (!objExisting.boolIsWritable) {
-				pairOutcome = false to "Token '{$stringCleanKey}' is not marked as Writable."
-				return@withLock null
+				return@withLock false to "Token '{$stringCleanKey}' is not marked as Writable."
 			}
 			if (!objExisting.supportsActionWrite()) {
-				pairOutcome = false to "Token type '${objExisting.enumType.stringLabel}' cannot be modified by Set Token."
-				return@withLock null
+				return@withLock false to "Token type '${objExisting.enumType.stringLabel}' cannot be modified by Set Token."
 			}
 
 			val objUpdatedToken = when (objExisting.enumType) {
 				TokenType.NUMBER -> {
 					val stringTrimmed = stringRenderedValue.trim()
 					if (stringTrimmed.toDoubleOrNull() == null) {
-						pairOutcome = false to "Value '$stringTrimmed' is not a valid number for '{$stringCleanKey}'."
-						return@withLock null
+						return@withLock false to "Value '$stringTrimmed' is not a valid number for '{$stringCleanKey}'."
 					}
 					objExisting.copy(stringTextValue = stringTrimmed, boolIsUndefined = false)
 				}
@@ -274,48 +293,61 @@ class ActionsRepository private constructor(private val appContext: Context) {
 			}
 
 			listCurrent[intIndex] = objUpdatedToken
-			syncProjectedFlowsFromTokens(listCurrent)
-			val objUpdated = currentSnapshot()
-			saveConfigInternal(objUpdated)
-			pairOutcome = true to "Set {$stringCleanKey} = ${objUpdatedToken.getDisplaySummary(listCurrent)}"
-			objUpdated
+			val boolSaved = commitConfig(updateTokenProjections(currentSnapshot(), listCurrent))
+			if (boolSaved) {
+				true to "Set {$stringCleanKey} = ${objUpdatedToken.getDisplaySummary(listCurrent)}"
+			} else {
+				false to "Could not save token {$stringCleanKey}."
+			}
 		}
-		if (objSnapshot != null) {
-			notifySchedulers(objSnapshot)
-		}
-		pairOutcome
 	}
 
 	/**
 	 * Deletes a [UserToken] by its ID and synchronizes projected profile lists and schedulers.
 	 *
 	 * @param stringTokenId Target token identifier.
+	 * @return True if the configuration was saved.
 	 */
 	suspend fun deleteUserToken(stringTokenId: String) = withContext(Dispatchers.IO) {
 		ensureLoaded()
-		val objSnapshot = objMutex.withLock {
+		objMutex.withLock {
 			val listRemaining = _flowUserTokens.value.filterNot { it.stringId == stringTokenId }
-			syncProjectedFlowsFromTokens(listRemaining)
-			val objUpdated = currentSnapshot()
-			saveConfigInternal(objUpdated)
-			objUpdated
+			commitConfig(updateTokenProjections(currentSnapshot(), listRemaining))
 		}
-		notifySchedulers(objSnapshot)
 	}
 
-	private fun saveConfigInternal(objData: ActionsConfigData) {
+	/**
+	 * Commits a configuration under the repository mutex before publishing it or updating schedulers.
+	 *
+	 * @param objData Next complete configuration.
+	 * @param boolNotifySchedulers Whether to synchronize automation after the commit.
+	 * @param boolReplaceUnreadable Whether a user-requested full restore may replace unreadable data.
+	 * @return True if the new configuration was written and published.
+	 */
+	private fun commitConfig(
+		objData: ActionsConfigData, boolNotifySchedulers: Boolean = true, boolReplaceUnreadable: Boolean = false
+	): Boolean {
+		if (boolConfigUnreadable && !boolReplaceUnreadable) {
+			objConfigErrors.tryEmit("The saved configuration could not be read. Restore a backup to replace it.")
+			return false
+		}
 		try {
-			fileConfig.writeText(jsonSerializer.encodeToString(objData))
+			writeAtomicConfig(fileConfig, jsonSerializer.encodeToString(objData))
 		} catch (objException: Exception) {
-			Log.e(
-				TAG,
-				"[ActionsRepository] Error writing config to ${fileConfig.absolutePath} - ${objException.javaClass.simpleName}: ${objException.message}"
-			)
+			Log.e(TAG, "[ActionsRepository] Error writing configuration - ${objException.javaClass.simpleName}: ${objException.message}")
+			objConfigErrors.tryEmit("Could not save the configuration. Your previous settings are still in use.")
+			return false
 		}
-	}
-
-	private fun notifySchedulers(objData: ActionsConfigData) {
-		onConfigChangedCallback?.invoke(objData)
+		boolConfigUnreadable = false
+		publishConfig(objData)
+		if (boolNotifySchedulers) {
+			try {
+				onConfigChangedCallback?.invoke(objData)
+			} catch (objException: Exception) {
+				Log.e(TAG, "[ActionsRepository] Error synchronizing saved configuration - ${objException.javaClass.simpleName}: ${objException.message}")
+			}
+		}
+		return true
 	}
 
 
@@ -325,10 +357,11 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	 * Inserts or updates an [ActionSet] and persists configuration.
 	 *
 	 * @param objSet Action set to save.
+	 * @return True if the configuration was saved.
 	 */
 	suspend fun saveActionSet(objSet: ActionSet) = withContext(Dispatchers.IO) {
 		ensureLoaded()
-		val objSnapshot = objMutex.withLock {
+		objMutex.withLock {
 			val listCurrent = _flowActionSets.value.toMutableList()
 			val intIndex = listCurrent.indexOfFirst { it.stringId == objSet.stringId }
 			if (intIndex >= 0) {
@@ -336,28 +369,21 @@ class ActionsRepository private constructor(private val appContext: Context) {
 			} else {
 				listCurrent.add(objSet)
 			}
-			_flowActionSets.value = listCurrent
-			val objUpdated = currentSnapshot()
-			saveConfigInternal(objUpdated)
-			objUpdated
+			commitConfig(currentSnapshot().copy(listActionSets = listCurrent))
 		}
-		notifySchedulers(objSnapshot)
 	}
 
 	/**
 	 * Deletes an [ActionSet] by its ID and persists configuration.
 	 *
 	 * @param stringSetId Target set identifier.
+	 * @return True if the configuration was saved.
 	 */
 	suspend fun deleteActionSet(stringSetId: String) = withContext(Dispatchers.IO) {
 		ensureLoaded()
-		val objSnapshot = objMutex.withLock {
-			_flowActionSets.value = _flowActionSets.value.filterNot { it.stringId == stringSetId }
-			val objUpdated = currentSnapshot()
-			saveConfigInternal(objUpdated)
-			objUpdated
+		objMutex.withLock {
+			commitConfig(currentSnapshot().copy(listActionSets = _flowActionSets.value.filterNot { it.stringId == stringSetId }))
 		}
-		notifySchedulers(objSnapshot)
 	}
 
 
@@ -367,10 +393,11 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	 * Inserts or updates a [GeofenceArea] and persists configuration.
 	 *
 	 * @param objGeofence Geofence area to save.
+	 * @return True if the configuration was saved.
 	 */
 	suspend fun saveGeofence(objGeofence: GeofenceArea) = withContext(Dispatchers.IO) {
 		ensureLoaded()
-		val objSnapshot = objMutex.withLock {
+		objMutex.withLock {
 			val listCurrent = _flowGeofences.value.toMutableList()
 			val intIndex = listCurrent.indexOfFirst { it.stringId == objGeofence.stringId }
 			if (intIndex >= 0) {
@@ -378,28 +405,21 @@ class ActionsRepository private constructor(private val appContext: Context) {
 			} else {
 				listCurrent.add(objGeofence)
 			}
-			_flowGeofences.value = listCurrent
-			val objUpdated = currentSnapshot()
-			saveConfigInternal(objUpdated)
-			objUpdated
+			commitConfig(currentSnapshot().copy(listGeofences = listCurrent))
 		}
-		notifySchedulers(objSnapshot)
 	}
 
 	/**
 	 * Deletes a [GeofenceArea] by its ID.
 	 *
 	 * @param stringGeofenceId Target geofence identifier.
+	 * @return True if the configuration was saved.
 	 */
 	suspend fun deleteGeofence(stringGeofenceId: String) = withContext(Dispatchers.IO) {
 		ensureLoaded()
-		val objSnapshot = objMutex.withLock {
-			_flowGeofences.value = _flowGeofences.value.filterNot { it.stringId == stringGeofenceId }
-			val objUpdated = currentSnapshot()
-			saveConfigInternal(objUpdated)
-			objUpdated
+		objMutex.withLock {
+			commitConfig(currentSnapshot().copy(listGeofences = _flowGeofences.value.filterNot { it.stringId == stringGeofenceId }))
 		}
-		notifySchedulers(objSnapshot)
 	}
 
 
@@ -409,6 +429,7 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	 * Inserts or updates a [WebhookProfile].
 	 *
 	 * @param objProfile Webhook profile to persist.
+	 * @return True if the configuration was saved.
 	 */
 	suspend fun saveWebhookProfile(objProfile: WebhookProfile) = withContext(Dispatchers.IO) {
 		ensureLoaded()
@@ -416,8 +437,7 @@ class ActionsRepository private constructor(private val appContext: Context) {
 			val listCurrent = _flowWebhookProfiles.value.toMutableList()
 			val intIndex = listCurrent.indexOfFirst { it.stringId == objProfile.stringId }
 			if (intIndex >= 0) listCurrent[intIndex] = objProfile else listCurrent.add(objProfile)
-			_flowWebhookProfiles.value = listCurrent
-			saveConfigInternal(currentSnapshot())
+			commitConfig(currentSnapshot().copy(listWebhookProfiles = listCurrent), boolNotifySchedulers = false)
 		}
 	}
 
@@ -425,12 +445,12 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	 * Deletes a [WebhookProfile] by ID.
 	 *
 	 * @param stringProfileId Target webhook profile ID.
+	 * @return True if the configuration was saved.
 	 */
 	suspend fun deleteWebhookProfile(stringProfileId: String) = withContext(Dispatchers.IO) {
 		ensureLoaded()
 		objMutex.withLock {
-			_flowWebhookProfiles.value = _flowWebhookProfiles.value.filterNot { it.stringId == stringProfileId }
-			saveConfigInternal(currentSnapshot())
+			commitConfig(currentSnapshot().copy(listWebhookProfiles = _flowWebhookProfiles.value.filterNot { it.stringId == stringProfileId }), boolNotifySchedulers = false)
 		}
 	}
 
@@ -438,6 +458,7 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	 * Inserts or updates a [ShareXProfile].
 	 *
 	 * @param objProfile ShareX uploader profile to persist.
+	 * @return True if the configuration was saved.
 	 */
 	suspend fun saveShareXProfile(objProfile: ShareXProfile) = withContext(Dispatchers.IO) {
 		ensureLoaded()
@@ -445,8 +466,7 @@ class ActionsRepository private constructor(private val appContext: Context) {
 			val listCurrent = _flowShareXProfiles.value.toMutableList()
 			val intIndex = listCurrent.indexOfFirst { it.stringId == objProfile.stringId }
 			if (intIndex >= 0) listCurrent[intIndex] = objProfile else listCurrent.add(objProfile)
-			_flowShareXProfiles.value = listCurrent
-			saveConfigInternal(currentSnapshot())
+			commitConfig(currentSnapshot().copy(listShareXProfiles = listCurrent), boolNotifySchedulers = false)
 		}
 	}
 
@@ -454,12 +474,12 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	 * Deletes a [ShareXProfile] by ID.
 	 *
 	 * @param stringProfileId Target ShareX profile ID.
+	 * @return True if the configuration was saved.
 	 */
 	suspend fun deleteShareXProfile(stringProfileId: String) = withContext(Dispatchers.IO) {
 		ensureLoaded()
 		objMutex.withLock {
-			_flowShareXProfiles.value = _flowShareXProfiles.value.filterNot { it.stringId == stringProfileId }
-			saveConfigInternal(currentSnapshot())
+			commitConfig(currentSnapshot().copy(listShareXProfiles = _flowShareXProfiles.value.filterNot { it.stringId == stringProfileId }), boolNotifySchedulers = false)
 		}
 	}
 
@@ -467,6 +487,7 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	 * Inserts or updates a [SoundProfile].
 	 *
 	 * @param objProfile Sound profile to persist.
+	 * @return True if the configuration was saved.
 	 */
 	suspend fun saveSoundProfile(objProfile: SoundProfile) = withContext(Dispatchers.IO) {
 		ensureLoaded()
@@ -474,8 +495,7 @@ class ActionsRepository private constructor(private val appContext: Context) {
 			val listCurrent = _flowSoundProfiles.value.toMutableList()
 			val intIndex = listCurrent.indexOfFirst { it.stringId == objProfile.stringId }
 			if (intIndex >= 0) listCurrent[intIndex] = objProfile else listCurrent.add(objProfile)
-			_flowSoundProfiles.value = listCurrent
-			saveConfigInternal(currentSnapshot())
+			commitConfig(currentSnapshot().copy(listSoundProfiles = listCurrent), boolNotifySchedulers = false)
 		}
 	}
 
@@ -483,12 +503,12 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	 * Deletes a [SoundProfile] by ID.
 	 *
 	 * @param stringProfileId Target sound profile ID.
+	 * @return True if the configuration was saved.
 	 */
 	suspend fun deleteSoundProfile(stringProfileId: String) = withContext(Dispatchers.IO) {
 		ensureLoaded()
 		objMutex.withLock {
-			_flowSoundProfiles.value = _flowSoundProfiles.value.filterNot { it.stringId == stringProfileId }
-			saveConfigInternal(currentSnapshot())
+			commitConfig(currentSnapshot().copy(listSoundProfiles = _flowSoundProfiles.value.filterNot { it.stringId == stringProfileId }), boolNotifySchedulers = false)
 		}
 	}
 
@@ -496,18 +516,15 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	 * Atomically transforms and persists [AppSettings].
 	 *
 	 * @param transform Pure function producing updated [AppSettings].
+	 * @return True if the configuration was saved.
 	 */
 	suspend fun updateAppSettings(transform: (AppSettings) -> AppSettings) = withContext(Dispatchers.IO) {
 		ensureLoaded()
-		val objSnapshot = objMutex.withLock {
+		objMutex.withLock {
 			val objUpdatedSettings = transform(_flowSettings.value)
-			if (objUpdatedSettings == _flowSettings.value) return@withContext
-			_flowSettings.value = objUpdatedSettings
-			val objUpdated = currentSnapshot()
-			saveConfigInternal(objUpdated)
-			objUpdated
+			if (objUpdatedSettings == _flowSettings.value) return@withContext true
+			commitConfig(currentSnapshot().copy(objSettings = objUpdatedSettings))
 		}
-		notifySchedulers(objSnapshot)
 	}
 
 
@@ -516,35 +533,13 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	/**
 	 * Serializes the complete configuration to pretty-printed JSON, optionally redacting webhook/ShareX secrets.
 	 *
-	 * @param boolIncludeSecrets Whether to keep webhook URLs and upload headers intact.
+	 * @param boolIncludeSecrets Optional override for the committed backup settings.
 	 * @return Serialized JSON string.
 	 */
-	fun exportConfigurationJson(boolIncludeSecrets: Boolean = _flowSettings.value.boolIncludeSecretsInBackup): String {
-		val objBase = currentSnapshot()
-		val objExportable = if (boolIncludeSecrets) {
-			objBase
-		} else {
-			objBase.copy(
-				listUserTokens = objBase.listUserTokens.map { objTok ->
-					when (objTok.enumType) {
-						TokenType.WEBHOOK -> objTok.copy(
-							objWebhook = objTok.objWebhook?.copy(stringUrl = "REDACTED", mapHeaders = emptyMap())
-						)
-						TokenType.SHAREX -> objTok.copy(
-							objShareX = objTok.objShareX?.copy(mapHeaders = emptyMap(), mapArguments = emptyMap())
-						)
-						else -> objTok
-					}
-				},
-				listWebhookProfiles = objBase.listWebhookProfiles.map {
-					it.copy(stringUrl = "REDACTED", mapHeaders = emptyMap())
-				},
-				listShareXProfiles = objBase.listShareXProfiles.map {
-					it.copy(mapHeaders = emptyMap(), mapArguments = emptyMap())
-				}
-			)
-		}
-		return jsonSerializer.encodeToString(objExportable)
+	fun exportConfigurationJson(boolIncludeSecrets: Boolean? = null): String {
+		val objSnapshot = currentSnapshot()
+		check(!boolConfigUnreadable) { "The saved configuration could not be read" }
+		return jsonSerializer.encodeToString(prepareActionsConfigExport(objSnapshot, boolIncludeSecrets ?: objSnapshot.objSettings.boolIncludeSecretsInBackup))
 	}
 
 	/**
@@ -552,7 +547,7 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	 *
 	 * @param stringJson Raw JSON text to decode.
 	 * @param boolKeepExistingPerDeviceValues Whether to keep local values for already-configured per-device tokens.
-	 * @return True if import succeeded, false if JSON was invalid.
+	 * @return True if import succeeded, false if JSON was invalid or the configuration could not be saved.
 	 */
 	suspend fun importConfigurationJson(
 		stringJson: String,
@@ -573,7 +568,7 @@ class ActionsRepository private constructor(private val appContext: Context) {
 		val boolSameDevice = objRawImported.stringSourceDeviceId.isNotBlank() &&
 			objRawImported.stringSourceDeviceId == getLocalDeviceId()
 
-		val objFinal = objMutex.withLock {
+		objMutex.withLock {
 			val listMergedTokens = TokenKeyHelper.applyPerDeviceImport(
 				listImported = objNormalized.listUserTokens,
 				listExistingLocal = _flowUserTokens.value,
@@ -585,7 +580,7 @@ class ActionsRepository private constructor(private val appContext: Context) {
 				listExistingLocal = _flowActionSets.value
 			)
 			val objApplied = objNormalized.copy(
-				listActionSets = listMergedSets,
+				listActionSets = listMergedSets.map { it.copy(boolAllowExternalInvocation = false) },
 				listUserTokens = listMergedTokens,
 				listGeofences = projectGeofencesFromTokens(listMergedTokens),
 				listSoundProfiles = projectSoundsFromTokens(listMergedTokens),
@@ -593,12 +588,8 @@ class ActionsRepository private constructor(private val appContext: Context) {
 				listShareXProfiles = projectShareXFromTokens(listMergedTokens),
 				stringSourceDeviceId = getLocalDeviceId()
 			)
-			applyConfigToFlows(objApplied)
-			saveConfigInternal(objApplied)
-			objApplied
+			commitConfig(normalizeAndMigrateConfig(objApplied), boolReplaceUnreadable = true)
 		}
-		notifySchedulers(objFinal)
-		true
 	}
 
 	/**
@@ -606,7 +597,7 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	 * (including Triggered Live Wallpaper exports).
 	 *
 	 * @param stringJson Raw JSON text containing `listGeofences`.
-	 * @return Number of geofences imported/updated, or `-1` on parse error.
+	 * @return Number of geofences imported/updated, or `-1` if parsing or saving failed.
 	 */
 	suspend fun importGeofencesFromExternalJson(stringJson: String): Int = withContext(Dispatchers.IO) {
 		ensureLoaded()
@@ -622,7 +613,7 @@ class ActionsRepository private constructor(private val appContext: Context) {
 
 		if (objEnvelope.listGeofences.isEmpty()) return@withContext 0
 
-		val objSnapshot = objMutex.withLock {
+		objMutex.withLock {
 			val listTokens = _flowUserTokens.value.toMutableList()
 			val setExistingKeys = listTokens.map { TokenKeyHelper.normalizeTokenKey(it.stringKey) }.toMutableSet()
 			for (objGeo in objEnvelope.listGeofences) {
@@ -659,13 +650,8 @@ class ActionsRepository private constructor(private val appContext: Context) {
 					)
 				}
 			}
-			syncProjectedFlowsFromTokens(listTokens)
-			val objUpdated = currentSnapshot()
-			saveConfigInternal(objUpdated)
-			objUpdated
+			if (commitConfig(updateTokenProjections(currentSnapshot(), listTokens))) objEnvelope.listGeofences.size else -1
 		}
-		notifySchedulers(objSnapshot)
-		objEnvelope.listGeofences.size
 	}
 
 	/**
@@ -679,7 +665,7 @@ class ActionsRepository private constructor(private val appContext: Context) {
 		ensureLoaded()
 		if (listSelectedTokens.isEmpty()) return@withContext 0
 
-		val objSnapshot = objMutex.withLock {
+		objMutex.withLock {
 			val listCurrent = _flowUserTokens.value.toMutableList()
 			val listProcessed = TokenKeyHelper.applyPerDeviceImport(
 				listImported = listSelectedTokens,
@@ -699,13 +685,8 @@ class ActionsRepository private constructor(private val appContext: Context) {
 					listCurrent.add(objClean)
 				}
 			}
-			syncProjectedFlowsFromTokens(listCurrent)
-			val objUpdated = currentSnapshot()
-			saveConfigInternal(objUpdated)
-			objUpdated
+			if (commitConfig(updateTokenProjections(currentSnapshot(), listCurrent))) listSelectedTokens.size else -1
 		}
-		notifySchedulers(objSnapshot)
-		listSelectedTokens.size
 	}
 
 	/**
@@ -715,7 +696,7 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	 * @return Pretty-printed JSON string suitable for sharing or AI editing.
 	 */
 	fun exportSingleActionSetJson(objSet: ActionSet): String {
-		return exportActionSetToJson(objSet)
+		return exportActionSetToJson(prepareActionSetExport(objSet, _flowSettings.value.boolIncludeSecretsInBackup))
 	}
 
 	/**
@@ -725,23 +706,24 @@ class ActionsRepository private constructor(private val appContext: Context) {
 	 * Any optional `listReferencedTokens` not yet defined locally are also merged (applying cross-device per-device rules).
 	 *
 	 * @param stringJson Raw JSON text.
-	 * @return Number of Action Sets imported, or `-1` on parse error.
+	 * @return Number of Action Sets imported, or `-1` if parsing or saving failed.
 	 */
 	suspend fun importActionSetsJson(stringJson: String): Int = withContext(Dispatchers.IO) {
 		ensureLoaded()
 		val objParsed = parseActionSetsShareJson(stringJson) ?: return@withContext -1
 		if (objParsed.listActionSets.isEmpty()) return@withContext 0
 
-		val objSnapshot = objMutex.withLock {
+		objMutex.withLock {
 			val listCurrentSets = _flowActionSets.value.toMutableList()
 			for (objImportedSet in objParsed.listActionSets) {
 				val objCleanSet = objImportedSet.copy(
 					stringId = UUID.randomUUID().toString(),
-					stringName = objImportedSet.stringName.ifBlank { "Imported Action Set" }
+					stringName = objImportedSet.stringName.ifBlank { "Imported Action Set" },
+					boolAllowExternalInvocation = false
 				)
 				listCurrentSets.add(objCleanSet)
 			}
-			_flowActionSets.value = listCurrentSets
+			var objUpdated = currentSnapshot().copy(listActionSets = listCurrentSets)
 
 			if (objParsed.listReferencedTokens.isNotEmpty()) {
 				val listExistingTokens = _flowUserTokens.value
@@ -756,16 +738,12 @@ class ActionsRepository private constructor(private val appContext: Context) {
 						boolSameDevice = false,
 						boolKeepExistingLocalValues = true
 					)
-					syncProjectedFlowsFromTokens(listExistingTokens + listProcessedNew)
+					objUpdated = updateTokenProjections(objUpdated, listExistingTokens + listProcessedNew)
 				}
 			}
 
-			val objUpdated = currentSnapshot()
-			saveConfigInternal(objUpdated)
-			objUpdated
+			if (commitConfig(objUpdated)) objParsed.listActionSets.size else -1
 		}
-		notifySchedulers(objSnapshot)
-		objParsed.listActionSets.size
 	}
 
 
@@ -793,7 +771,7 @@ class ActionsRepository private constructor(private val appContext: Context) {
 			listReferencedTokens: List<UserToken> = emptyList()
 		): String {
 			val objEnvelope = ActionSetShareEnvelope(
-				listActionSets = listOf(objSet),
+				listActionSets = listOf(objSet.copy(boolAllowExternalInvocation = false)),
 				listReferencedTokens = listReferencedTokens
 			)
 			return jsonSerializer.encodeToString(objEnvelope)

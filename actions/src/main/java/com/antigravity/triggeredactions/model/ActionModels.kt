@@ -921,6 +921,8 @@ enum class TokenListWriteOperation(val stringLabel: String) {
 
 /**
  * Primary automation rule unit combining Triggers (OR), Conditions (AND/OR), and sequential Actions.
+ *
+ * @property boolAllowExternalInvocation Whether this device authorizes authenticated external runs of the set.
  */
 @Serializable
 data class ActionSet(
@@ -933,7 +935,8 @@ data class ActionSet(
 	val listConditions: List<SetCondition> = emptyList(),
 	val listActions: List<SetAction> = emptyList(),
 	val concurrencyPolicy: ConcurrencyPolicy = ConcurrencyPolicy.SKIP_IF_RUNNING,
-	val intCooldownSeconds: Int = 0
+	val intCooldownSeconds: Int = 0,
+	val boolAllowExternalInvocation: Boolean = false
 )
 
 /**

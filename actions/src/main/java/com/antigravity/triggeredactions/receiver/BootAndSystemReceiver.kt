@@ -14,13 +14,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * Restores geofences, exact alarms, and background monitoring after device boot, app updates, or clock changes,
- * and exposes an external broadcast intent (`ACTION_EXTERNAL_TRIGGER`) for ADB / third-party automation tools.
+ * Restores geofences, exact alarms, and background monitoring after device boot, app updates, or clock changes.
  */
 class BootAndSystemReceiver : BroadcastReceiver() {
 
+	/**
+	 * Restores scheduling after an allowed system event.
+	 *
+	 * @param objContext Android context.
+	 * @param objIntent System broadcast carrying the event type.
+	 * @return Unit.
+	 */
 	override fun onReceive(objContext: Context, objIntent: Intent) {
 		val stringAction = objIntent.action ?: return
+		val boolBoot = stringAction == Intent.ACTION_BOOT_COMPLETED || stringAction == "android.intent.action.QUICKBOOT_POWERON"
+		if (!boolBoot && stringAction != Intent.ACTION_MY_PACKAGE_REPLACED &&
+			stringAction != Intent.ACTION_TIME_CHANGED && stringAction != Intent.ACTION_TIMEZONE_CHANGED) return
 		val objPending = goAsync()
 		val objAppCtx = objContext.applicationContext
 
@@ -32,37 +41,21 @@ class BootAndSystemReceiver : BroadcastReceiver() {
 				val listGeos = objRepo.flowGeofences.value
 				val objSettings = objRepo.flowSettings.value
 
-				if (stringAction == ACTION_EXTERNAL_TRIGGER) {
-					val stringSetId = objIntent.getStringExtra("set_id").orEmpty()
-					val stringSetName = objIntent.getStringExtra("set_name").orEmpty()
-					val objTarget = listSets.find {
-						(stringSetId.isNotBlank() && it.stringId == stringSetId) ||
-							(stringSetName.isNotBlank() && it.stringName.equals(stringSetName, ignoreCase = true))
-					}
-					if (objTarget != null) {
-						TriggerDispatcher.executeManualTestRun(objAppCtx, objTarget)
-					}
-				} else {
-					ActionGeofenceScheduler.synchronizeGeofences(
-						objAppCtx,
-						listGeos,
-						listSets,
-						objSettings.boolMasterEngineEnabled,
-						objRepo.flowUserTokens.value
-					)
-					ActionAlarmScheduler.synchronizeTimeTriggers(
-						objAppCtx,
-						listSets,
-						objSettings.boolMasterEngineEnabled
-					)
-					TriggeredMonitorService.synchronizeMonitorService(objAppCtx, listSets, objSettings)
+				ActionGeofenceScheduler.synchronizeGeofences(
+					objAppCtx,
+					listGeos,
+					listSets,
+					objSettings.boolMasterEngineEnabled,
+					objRepo.flowUserTokens.value
+				)
+				ActionAlarmScheduler.synchronizeTimeTriggers(
+					objAppCtx,
+					boolRestore = boolBoot || stringAction == Intent.ACTION_MY_PACKAGE_REPLACED,
+					boolClockChanged = stringAction == Intent.ACTION_TIME_CHANGED || stringAction == Intent.ACTION_TIMEZONE_CHANGED
+				)
+				TriggeredMonitorService.synchronizeMonitorService(objAppCtx, listSets, objSettings)
 
-					if (stringAction == Intent.ACTION_BOOT_COMPLETED ||
-						stringAction == "android.intent.action.QUICKBOOT_POWERON"
-					) {
-						TriggerDispatcher.onDeviceBooted(objAppCtx)
-					}
-				}
+				if (boolBoot) TriggerDispatcher.onDeviceBooted(objAppCtx)
 			} catch (objException: Exception) {
 				Log.e(
 					TAG,
@@ -76,9 +69,5 @@ class BootAndSystemReceiver : BroadcastReceiver() {
 
 	companion object {
 		private const val TAG = "BootAndSystemReceiver"
-		const val ACTION_EXTERNAL_TRIGGER = "com.antigravity.triggeredactions.ACTION_EXTERNAL_TRIGGER"
-
-		@Volatile
-		private var boolBootDispatched: Boolean = false
 	}
 }

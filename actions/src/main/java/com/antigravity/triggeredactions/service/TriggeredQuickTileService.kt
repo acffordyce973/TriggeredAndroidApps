@@ -24,14 +24,21 @@ class TriggeredQuickTileService : TileService() {
 		}
 	}
 
+	/**
+	 * Toggles the master engine and displays the persisted state.
+	 *
+	 * @return Unit.
+	 */
 	override fun onClick() {
 		super.onClick()
 		objScope.launch {
 			val objRepo = ActionsRepository.getInstance(applicationContext)
 			objRepo.ensureLoaded()
-			val boolNext = !objRepo.flowSettings.value.boolMasterEngineEnabled
-			objRepo.updateAppSettings { it.copy(boolMasterEngineEnabled = boolNext) }
-			refreshTileVisual(boolNext)
+			val boolSaved = objRepo.updateAppSettings { it.copy(boolMasterEngineEnabled = !it.boolMasterEngineEnabled) }
+			if (!boolSaved) {
+				android.widget.Toast.makeText(applicationContext, "Could not save engine state", android.widget.Toast.LENGTH_LONG).show()
+			}
+			refreshTileVisual(objRepo.flowSettings.value.boolMasterEngineEnabled)
 		}
 	}
 

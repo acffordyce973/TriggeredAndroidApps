@@ -1,5 +1,6 @@
 package com.antigravity.triggeredwallpaper
 
+import com.antigravity.triggeredwallpaper.data.WallpaperRepository
 import com.antigravity.triggeredwallpaper.engine.ConditionEvaluator
 import com.antigravity.triggeredwallpaper.engine.ConflictDetector
 import com.antigravity.triggeredwallpaper.model.AppSettings
@@ -8,11 +9,16 @@ import com.antigravity.triggeredwallpaper.model.FoldCondition
 import com.antigravity.triggeredwallpaper.model.FolderSet
 import com.antigravity.triggeredwallpaper.model.GeofenceArea
 import com.antigravity.triggeredwallpaper.model.GeofenceCondition
+import com.antigravity.triggeredwallpaper.model.ImageItem
 import com.antigravity.triggeredwallpaper.model.OrientationCondition
 import com.antigravity.triggeredwallpaper.model.OverlayPosition
 import com.antigravity.triggeredwallpaper.model.TimeWindowCondition
 import com.antigravity.triggeredwallpaper.model.WallpaperTarget
+import com.antigravity.triggeredwallpaper.scheduler.WallpaperAlarmScheduler
+import java.util.Calendar
+import java.util.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -167,5 +173,47 @@ class WallpaperEngineTest {
 		assertEquals(45, listMerged[1].intIntervalMinutes)
 		assertTrue(listMerged[1].boolIsEnabled)
 		assertTrue(listMerged[2].boolIsEnabled)
+	}
+
+	/** Checks that ordered rotation progresses and wraps using the screen's current URI. */
+	@Test
+	fun advanceSequentialImagesInOrder() {
+		val objA = ImageItem("file:///a.png", "a.png", "Pictures")
+		val objB = ImageItem("file:///b.png", "b.png", "Pictures")
+		val listImages = listOf(objA, objB)
+		assertEquals(objA, WallpaperRepository.findNextSequentialImage(listImages, null))
+		assertEquals(objB, WallpaperRepository.findNextSequentialImage(listImages, objA.stringUri))
+		assertEquals(objA, WallpaperRepository.findNextSequentialImage(listImages, objB.stringUri))
+		assertNull(WallpaperRepository.findNextSequentialImage(emptyList(), objA.stringUri))
+	}
+
+	/** Checks that home and lock deadlines follow different sets and different rotation timestamps. */
+	@Test
+	fun calculateIntervalFromEachScreensLastChange() {
+		val objHome = FolderSet("home", "Home", intIntervalMinutes = 5)
+		val objLock = FolderSet("lock", "Lock", intIntervalMinutes = 15)
+		assertEquals(301_000L, WallpaperAlarmScheduler.getIntervalDeadlineMs(objHome, "home", 1_000L, 9_000L))
+		assertEquals(905_000L, WallpaperAlarmScheduler.getIntervalDeadlineMs(objLock, "lock", 5_000L, 9_000L))
+		assertNull(WallpaperAlarmScheduler.getIntervalDeadlineMs(null, "lock", 5_000L, 9_000L))
+	}
+
+	/** Checks calendar wakeups at the first excluded minute and at date boundaries. */
+	@Test
+	fun scheduleCalendarBoundaries() {
+		val objZone = TimeZone.getTimeZone("UTC")
+		val objNow = Calendar.getInstance(objZone).apply { clear()
+			set(2026, Calendar.DECEMBER, 31, 18, 0) }
+		val objWindow = TimeWindowCondition(true, 8, 0, 18, 0)
+		val objTimedSet = FolderSet("time", "Time", timeWindowCondition = objWindow)
+		val longNow = objNow.timeInMillis
+		assertTrue(objWindow.isWithinTimeWindow(18, 0))
+		assertFalse(objWindow.isWithinTimeWindow(18, 1))
+		assertEquals(longNow + 60_000L, WallpaperAlarmScheduler.getNextCalendarBoundaryMs(listOf(objTimedSet), longNow, objZone))
+		assertEquals(longNow + 6 * 3_600_000L, WallpaperAlarmScheduler.getNextCalendarBoundaryMs(
+			listOf(FolderSet("days", "Days", listDaysOfWeek = listOf(5))), longNow, objZone
+		))
+		assertEquals(longNow + 6 * 3_600_000L, WallpaperAlarmScheduler.getNextCalendarBoundaryMs(
+			listOf(FolderSet("months", "Months", listMonths = listOf(1))), longNow, objZone
+		))
 	}
 }

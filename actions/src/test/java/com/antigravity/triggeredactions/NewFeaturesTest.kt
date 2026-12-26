@@ -1,9 +1,14 @@
 package com.antigravity.triggeredactions
 
 import com.antigravity.triggeredactions.data.ActionsRepository
+import com.antigravity.triggeredactions.data.prepareActionsConfigExport
+import com.antigravity.triggeredactions.engine.ActionExecutor
+import com.antigravity.triggeredactions.engine.TriggerDispatcher
 import com.antigravity.triggeredactions.engine.ConditionEvaluator
 import com.antigravity.triggeredactions.engine.ContextTemplateEngine
 import com.antigravity.triggeredactions.model.ActionSet
+import com.antigravity.triggeredactions.model.ActionsConfigData
+import com.antigravity.triggeredactions.model.ShareXProfile
 import com.antigravity.triggeredactions.model.BatteryThresholdOperator
 import com.antigravity.triggeredactions.model.LiveDeviceState
 import com.antigravity.triggeredactions.model.RingerModeFilter
@@ -17,11 +22,14 @@ import com.antigravity.triggeredactions.network.ShareXClient
 import com.antigravity.triggeredactions.notification.ActionNotificationHelper
 import com.antigravity.triggeredactions.scheduler.ActionAlarmScheduler
 import com.antigravity.triggeredactions.share.ShareTargetManager
+import com.antigravity.triggeredcore.model.CoreShareXData
+import com.antigravity.triggeredcore.model.CoreWebhookData
 import com.antigravity.triggeredcore.model.TokenType
 import com.antigravity.triggeredcore.model.UserToken
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -490,5 +498,65 @@ class NewFeaturesTest {
 		assertFalse(ContextTemplateEngine.matchesAnyWildcardExclusion(stringNotifTitle, "*DEAL*", boolCaseSensitive = true))
 		assertTrue(ContextTemplateEngine.matchesAnyWildcardExclusion(stringNotifTitle, "*DEAL*", boolCaseSensitive = false))
 		assertFalse(ContextTemplateEngine.matchesAnyWildcardExclusion("Security code 123456", "*deal*, *gift*", boolCaseSensitive = false))
+	}
+
+	/** Verifies fail-closed selection for external rule requests. */
+	@Test
+	fun requireExternalRuleOptInAndActiveEngine() {
+		val objRule = ActionSet(stringId = "eligible", stringName = "Allowed", boolAllowExternalInvocation = true)
+		val listRules = listOf(objRule,
+			objRule.copy(stringId = "disabled", stringName = "Disabled", boolIsEnabled = false),
+			objRule.copy(stringId = "private", stringName = "Private", boolAllowExternalInvocation = false))
+		assertEquals(objRule, TriggerDispatcher.findExternallyInvocableSet(true, listRules, "eligible", ""))
+		assertNull(TriggerDispatcher.findExternallyInvocableSet(false, listRules, "eligible", ""))
+		assertNull(TriggerDispatcher.findExternallyInvocableSet(true, listRules, "disabled", ""))
+		assertNull(TriggerDispatcher.findExternallyInvocableSet(true, listRules, "private", "Allowed"))
+		assertNull(TriggerDispatcher.findExternallyInvocableSet(true, listRules + objRule.copy(stringId = "duplicate"), "", "allowed"))
+	}
+
+	/** Checks credential removal in inline actions, tokens, and both typed profile collections. */
+	@Test
+	fun redactCredentialsAcrossConfigExport() {
+		val stringSecret = "example-credential-do-not-export"
+		val stringUrl = "https://example.invalid/?key=$stringSecret"
+		val objAction = SetAction.SendWebhookAction(
+			stringCustomUrl = stringUrl, mapCustomHeaders = mapOf("Authorization" to "Bearer {credential_alias}"),
+			stringBodyOrMessageTemplate = stringSecret
+		)
+		val objConfig = ActionsConfigData(
+			listActionSets = listOf(ActionSet(stringName = "Backup", boolAllowExternalInvocation = true, listActions = listOf(objAction))),
+			listShareXProfiles = listOf(ShareXProfile(stringName = "Uploader", stringRequestUrl = stringUrl,
+				mapParameters = mapOf("key" to stringSecret), mapArguments = mapOf("token" to stringSecret))),
+			listUserTokens = listOf(
+				UserToken(stringKey = "uploader", stringDisplayName = "Uploader", enumType = TokenType.SHAREX,
+					objShareX = CoreShareXData(stringRequestUrl = stringUrl, mapHeaders = mapOf("key" to stringSecret))),
+				UserToken(stringKey = "webhook", stringDisplayName = "Webhook", enumType = TokenType.WEBHOOK,
+					objWebhook = CoreWebhookData(stringUrl = stringUrl)),
+				UserToken(stringKey = "credential_alias", stringDisplayName = "Credential alias", stringTextValue = "{api_key}"),
+				UserToken(stringKey = "api_key", stringDisplayName = "API key", stringTextValue = stringSecret),
+				UserToken(stringKey = "name", stringDisplayName = "Name", stringTextValue = "Portable ordinary text")
+			)
+		)
+		val objRedacted = prepareActionsConfigExport(objConfig, false)
+		assertFalse(ActionsRepository.jsonSerializer.encodeToString(ActionsConfigData.serializer(), objRedacted).contains(stringSecret))
+		assertTrue(objRedacted.listUserTokens.first { it.stringKey == "api_key" }.boolIsUndefined)
+		assertEquals("Portable ordinary text", objRedacted.listUserTokens.last().stringTextValue)
+		assertFalse(objRedacted.listActionSets.single().boolAllowExternalInvocation)
+		assertEquals(objConfig.listUserTokens, prepareActionsConfigExport(objConfig, true).listUserTokens)
+	}
+
+	/** Checks that waits use the token and interval identity ignores unused clock fields. */
+	@Test
+	fun resolveEffectiveWaitAndIntervalSchedule() {
+		val objWait = SetAction.WaitDelayAction(intDelaySeconds = 60, stringDelaySecondsToken = "{delay}")
+		val objToken = UserToken(stringKey = "delay", stringDisplayName = "Delay", enumType = TokenType.NUMBER, stringTextValue = "2")
+		assertEquals(2, ActionExecutor.resolveWaitSeconds(objWait, listOf(objToken)))
+		assertEquals(600, ActionExecutor.resolveWaitSeconds(objWait, listOf(objToken.copy(stringTextValue = "600"))))
+		assertNull(ActionExecutor.resolveWaitSeconds(objWait, listOf(objToken.copy(boolIsUndefined = true))))
+		val objTrigger = SetTrigger.TimeScheduleTrigger(stringId = "interval", boolIsInterval = true, intIntervalMinutes = 15)
+		assertEquals(
+			ActionAlarmScheduler.resolveEffectiveSchedule(objTrigger, emptyList()),
+			ActionAlarmScheduler.resolveEffectiveSchedule(objTrigger.copy(intHour = 22, stringTimeToken = "{other}"), emptyList())
+		)
 	}
 }

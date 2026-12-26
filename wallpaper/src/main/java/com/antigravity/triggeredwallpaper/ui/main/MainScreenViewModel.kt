@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.antigravity.triggeredcore.model.UserToken
@@ -15,6 +16,7 @@ import com.antigravity.triggeredwallpaper.model.FolderSet
 import com.antigravity.triggeredwallpaper.model.GeofenceArea
 import com.antigravity.triggeredwallpaper.model.formatBackupFilename
 import com.antigravity.triggeredwallpaper.receiver.WallpaperActionReceiver
+import com.antigravity.triggeredwallpaper.receiver.WallpaperRefreshTrigger
 import com.antigravity.triggeredwallpaper.service.TriggeredWallpaperService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -64,21 +66,27 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
 	init {
 		viewModelScope.launch {
-			repository.flowFolderSets.collect { listSets ->
-				if (listSets.isNotEmpty()) {
-					refreshImageCounts()
-				}
+			combine(repository.flowFolderSets, repository.flowUserTokens) { listSets, _ -> listSets }
+				.collect { refreshImageCounts() }
+		}
+		viewModelScope.launch {
+			repository.flowConfigErrors.collect { stringMessage ->
+				Toast.makeText(getApplication<Application>(), stringMessage, Toast.LENGTH_LONG).show()
 			}
 		}
 	}
 
+	/**
+	 * Recomputes folder counts from the current resolved folder lists.
+	 *
+	 * @return Unit.
+	 */
 	fun refreshImageCounts() {
 		viewModelScope.launch {
-			repository.clearImageCache()
 			val listSets = repository.flowFolderSets.value
 			val mapCounts = mutableMapOf<String, Int>()
 			for (objSet in listSets) {
-				val listImages = repository.getImagesForSet(objSet)
+				val listImages = repository.getImagesForSet(objSet, boolForceRescan = true)
 				mapCounts[objSet.stringId] = listImages.size
 			}
 			_mapImageCounts.value = mapCounts
@@ -95,24 +103,26 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 
 	fun saveFolderSet(objSet: FolderSet) {
 		viewModelScope.launch {
-			repository.saveFolderSet(objSet)
-			refreshImageCounts()
+			if (repository.saveFolderSet(objSet)) {
+				WallpaperActionReceiver.advanceToNextImage(getApplication(), WallpaperRefreshTrigger.CONDITIONS)
+			}
 		}
 	}
 
 	fun toggleFolderSetEnabled(objSet: FolderSet, boolEnabled: Boolean) {
 		viewModelScope.launch {
 			val objUpdated = objSet.copy(boolIsEnabled = boolEnabled)
-			repository.saveFolderSet(objUpdated)
-			refreshImageCounts()
-			WallpaperActionReceiver.advanceToNextImage(getApplication())
+			if (repository.saveFolderSet(objUpdated)) {
+				WallpaperActionReceiver.advanceToNextImage(getApplication(), WallpaperRefreshTrigger.CONDITIONS)
+			}
 		}
 	}
 
 	fun deleteFolderSet(stringSetId: String) {
 		viewModelScope.launch {
-			repository.deleteFolderSet(stringSetId)
-			refreshImageCounts()
+			if (repository.deleteFolderSet(stringSetId)) {
+				WallpaperActionReceiver.advanceToNextImage(getApplication(), WallpaperRefreshTrigger.CONDITIONS)
+			}
 		}
 	}
 
@@ -159,13 +169,16 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 				stringName = "${objSet.stringName} (Copy)"
 			)
 			repository.saveFolderSet(objDuplicated)
-			refreshImageCounts()
 		}
 	}
 
 	fun exportConfiguration(onResult: (fileExported: java.io.File?) -> Unit) {
 		viewModelScope.launch {
 			try {
+				if (!repository.ensureLoaded()) {
+					onResult(null)
+					return@launch
+				}
 				val stringJson = repository.exportConfigurationJson()
 				val fileDownloadDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
 				if (!fileDownloadDir.exists()) fileDownloadDir.mkdirs()
@@ -185,8 +198,7 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 		viewModelScope.launch {
 			val boolSuccess = repository.importConfigurationJson(stringJson)
 			if (boolSuccess) {
-				refreshImageCounts()
-				WallpaperActionReceiver.advanceToNextImage(getApplication())
+				WallpaperActionReceiver.advanceToNextImage(getApplication(), WallpaperRefreshTrigger.CONDITIONS)
 			}
 			onResult(boolSuccess)
 		}
@@ -215,9 +227,22 @@ class MainScreenViewModel(application: Application) : AndroidViewModel(applicati
 		}
 	}
 
+	/**
+	 * Applies a settings edit and re-evaluates screens when targeting changes.
+	 *
+	 * @param transform Function updating the current persisted settings.
+	 * @return Unit.
+	 */
 	fun updateSettings(transform: (AppSettings) -> AppSettings) {
 		viewModelScope.launch {
-			repository.updateAppSettings(transform)
+			val objBefore = repository.flowSettings.value
+			if (repository.updateAppSettings(transform)) {
+				val objAfter = repository.flowSettings.value
+				if (objBefore.boolSeparateHomeAndLock != objAfter.boolSeparateHomeAndLock ||
+					objBefore.boolQuickTileActive != objAfter.boolQuickTileActive) {
+					WallpaperActionReceiver.advanceToNextImage(getApplication(), WallpaperRefreshTrigger.CONDITIONS)
+				}
+			}
 		}
 	}
 

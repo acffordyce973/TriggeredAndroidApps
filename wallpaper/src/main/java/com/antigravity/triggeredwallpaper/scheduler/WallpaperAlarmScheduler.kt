@@ -6,9 +6,12 @@ import android.app.WallpaperManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 import com.antigravity.triggeredwallpaper.data.WallpaperRepository
-import com.antigravity.triggeredwallpaper.model.AppSettings
+import com.antigravity.triggeredwallpaper.engine.ConditionEvaluator
+import com.antigravity.triggeredwallpaper.engine.DeviceStateManager
 import com.antigravity.triggeredwallpaper.model.FolderSet
+import com.antigravity.triggeredwallpaper.model.WallpaperTarget
 import com.antigravity.triggeredwallpaper.receiver.WallpaperAlarmReceiver
 import com.antigravity.triggeredwallpaper.service.TriggeredWallpaperService
 import java.util.Calendar
@@ -17,6 +20,7 @@ object WallpaperAlarmScheduler {
 
 	const val ACTION_ALARM_TRIGGER = "com.antigravity.triggeredwallpaper.ACTION_ALARM_TRIGGER"
 	private const val REQUEST_CODE_ALARM = 4040
+	private const val TAG = "WallpaperAlarmScheduler"
 
 	/**
 	 * Checks whether Triggered Live Wallpaper is currently active on the system.
@@ -37,54 +41,49 @@ object WallpaperAlarmScheduler {
 	}
 
 	/**
-	 * Schedules the next wallpaper change alarm based on active intervals and time windows.
+	 * Schedules the next calendar boundary or rotation of a currently matching screen.
 	 *
-	 * Uses RTC_WAKEUP exact alarm when available so interval changes trigger accurately.
-	 * Cancels alarms when interval is disabled (0) and no time windows exist, preserving battery.
-	 *
-	 * :param context: Context instance.
-	 * :type context: Context
+	 * @param objContext Android context. A repository still loading leaves any existing alarm alone.
+	 * @param longMinimumDelayMs Minimum delay before a retry when a selection could not be saved.
+	 * @return Unit.
 	 */
-	fun scheduleNextAlarm(context: Context) {
-		val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-
-		val repository = WallpaperRepository.getInstance(context)
-		val listSets = repository.flowFolderSets.value
-		val objSettings = repository.flowSettings.value
-
-		val longNextTriggerMs = getNextTriggerTimestampMs(listSets, objSettings)
-		if (longNextTriggerMs == null) {
-			// No interval triggers or time windows enabled; cancel alarm to prevent battery drain
-			cancelAlarm(context)
+	@Synchronized
+	fun scheduleNextAlarm(objContext: Context, longMinimumDelayMs: Long = 500L) {
+		val objAlarmManager = objContext.getSystemService(AlarmManager::class.java) ?: return
+		val objConfig = WallpaperRepository.getInstance(objContext).getCommittedConfig() ?: return
+		val objSettings = objConfig.objSettings
+		val objState = DeviceStateManager.getDeviceState(objContext)
+		val objHome = ConditionEvaluator.evaluateMatchingSet(
+			objState, WallpaperTarget.HOME, objConfig.listFolderSets, objConfig.listGeofences, objSettings, objConfig.listUserTokens
+		)
+		val objLock = if (objSettings.boolSeparateHomeAndLock) ConditionEvaluator.evaluateMatchingSet(
+			objState, WallpaperTarget.LOCK, objConfig.listFolderSets, objConfig.listGeofences, objSettings, objConfig.listUserTokens
+		) else null
+		val longNow = System.currentTimeMillis()
+		val longNext = listOfNotNull(
+			getIntervalDeadlineMs(objHome, objSettings.stringCurrentHomeSetId, objSettings.longLastHomeImageChangeMs, longNow),
+			getIntervalDeadlineMs(objLock, objSettings.stringCurrentLockSetId, objSettings.longLastLockImageChangeMs, longNow),
+			getNextCalendarBoundaryMs(objConfig.listFolderSets, longNow)
+		).minOrNull()
+		if (longNext == null) {
+			cancelAlarm(objContext)
 			return
 		}
 
-		val intentAlarm = Intent(context, WallpaperAlarmReceiver::class.java).apply {
-			action = ACTION_ALARM_TRIGGER
-		}
-		val pendingIntent = PendingIntent.getBroadcast(
-			context,
-			REQUEST_CODE_ALARM,
-			intentAlarm,
-			PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+		val objIntent = Intent(objContext, WallpaperAlarmReceiver::class.java).setAction(ACTION_ALARM_TRIGGER)
+		val objPending = PendingIntent.getBroadcast(
+			objContext, REQUEST_CODE_ALARM, objIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 		)
-
+		val longTrigger = longNext.coerceAtLeast(longNow + longMinimumDelayMs)
 		try {
-			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-					if (alarmManager.canScheduleExactAlarms()) {
-						alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, longNextTriggerMs, pendingIntent)
-					} else {
-						alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, longNextTriggerMs, pendingIntent)
-					}
-				} else {
-					alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, longNextTriggerMs, pendingIntent)
-				}
+			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !objAlarmManager.canScheduleExactAlarms()) {
+				objAlarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, longTrigger, objPending)
 			} else {
-				alarmManager.setExact(AlarmManager.RTC_WAKEUP, longNextTriggerMs, pendingIntent)
+				objAlarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, longTrigger, objPending)
 			}
-		} catch (e: Exception) {
-			e.printStackTrace()
+		} catch (objException: SecurityException) {
+			Log.w(TAG, "[WallpaperAlarmScheduler] Error scheduling exact alarm - ${objException.javaClass.simpleName}: ${objException.message}")
+			objAlarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, longTrigger, objPending)
 		}
 	}
 
@@ -111,81 +110,83 @@ object WallpaperAlarmScheduler {
 	}
 
 	/**
-	 * Computes the earliest next trigger timestamp in milliseconds across enabled sets.
+	 * Computes a screen's next interval deadline from its own selected set and last rotation.
 	 *
-	 * Accurately accounts for elapsed time since the last image change to prevent
-	 * timer resets when device state or configuration changes.
-	 * Returns null if no sets have interval rotation or time window conditions enabled.
-	 *
-	 * :param listSets: List of folder sets to evaluate.
-	 * :type listSets: List<FolderSet>
-	 * :param objSettings: Optional app settings containing timestamp of last wallpaper change.
-	 * :type objSettings: AppSettings?
-	 * :return: Next trigger epoch timestamp in milliseconds, or null if no triggers exist.
-	 * :rtype: Long?
+	 * @param objSet Set currently matching this screen, if any.
+	 * @param stringCurrentSetId ID of the screen's last selected set.
+	 * @param longLastChangeMs Last rotation time for this screen.
+	 * @param longNowMs Current wall-clock time in milliseconds.
+	 * @return Interval deadline, or null if no interval is enabled.
 	 */
-	fun getNextTriggerTimestampMs(listSets: List<FolderSet>, objSettings: AppSettings? = null): Long? {
-		val longNowMs = System.currentTimeMillis()
-		val listCandidateTimestamps = mutableListOf<Long>()
-
-		for (objSet in listSets) {
-			if (!objSet.boolIsEnabled) continue
-
-			// 1. Check interval triggers
-			if (objSet.intIntervalMinutes > 0) {
-				val longIntervalMs = objSet.intIntervalMinutes * 60 * 1000L
-				val longLastChange = if (objSettings != null && objSet.stringId == objSettings.stringCurrentHomeSetId) {
-					objSettings.longLastHomeImageChangeMs
-				} else {
-					0L
-				}
-
-				val longTargetMs = if (longLastChange > 0L) {
-					val longCandidate = longLastChange + longIntervalMs
-					if (longCandidate <= longNowMs) {
-						// Overdue; trigger immediately (in 500ms)
-						longNowMs + 500L
-					} else {
-						longCandidate
-					}
-				} else {
-					longNowMs + longIntervalMs
-				}
-				listCandidateTimestamps.add(longTargetMs)
-			}
-
-			// 2. Check time window transitions (start hour and end hour)
-			if (objSet.timeWindowCondition.boolEnabled) {
-				val longStartMs = getNextOccurrenceMs(
-					objSet.timeWindowCondition.intStartHour,
-					objSet.timeWindowCondition.intStartMinute
-				)
-				val longEndMs = getNextOccurrenceMs(
-					objSet.timeWindowCondition.intEndHour,
-					objSet.timeWindowCondition.intEndMinute
-				)
-				if (longStartMs > longNowMs) listCandidateTimestamps.add(longStartMs)
-				if (longEndMs > longNowMs) listCandidateTimestamps.add(longEndMs)
-			}
+	internal fun getIntervalDeadlineMs(
+		objSet: FolderSet?, stringCurrentSetId: String?, longLastChangeMs: Long, longNowMs: Long
+	): Long? {
+		if (objSet == null || objSet.intIntervalMinutes <= 0) return null
+		val longIntervalMs = objSet.intIntervalMinutes * 60_000L
+		return if (objSet.stringId == stringCurrentSetId) {
+			if (longLastChangeMs > 0L) longLastChangeMs + longIntervalMs else longNowMs
+		} else {
+			longNowMs + longIntervalMs
 		}
-
-		if (listCandidateTimestamps.isEmpty()) {
-			return null
-		}
-
-		return listCandidateTimestamps.minOrNull()
 	}
 
-	private fun getNextOccurrenceMs(intHour: Int, intMinute: Int): Long {
-		val calendar = Calendar.getInstance().apply {
-			set(Calendar.HOUR_OF_DAY, intHour)
-			set(Calendar.MINUTE, intMinute)
+	/**
+	 * Finds the next local time boundary where any enabled calendar rule could change.
+	 *
+	 * @param listSets Configured Folder Sets.
+	 * @param longNowMs Current time in milliseconds.
+	 * @param objTimeZone Zone used by the rule evaluator.
+	 * @return Next start, minute after an inclusive end, midnight, or month boundary, or null.
+	 */
+	internal fun getNextCalendarBoundaryMs(
+		listSets: List<FolderSet>, longNowMs: Long, objTimeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+	): Long? {
+		val objNow = Calendar.getInstance(objTimeZone).apply { timeInMillis = longNowMs }
+		val listBoundaries = mutableListOf<Long>()
+		val listEnabled = listSets.filter { it.boolIsEnabled }
+		for (objSet in listEnabled) {
+			val objWindow = objSet.timeWindowCondition
+			if (!objWindow.boolEnabled) continue
+			listBoundaries.add(getNextOccurrenceMs(objNow, objWindow.intStartHour * 60 + objWindow.intStartMinute))
+			// The configured final minute belongs to the window.
+			listBoundaries.add(getNextOccurrenceMs(objNow, (objWindow.intEndHour * 60 + objWindow.intEndMinute + 1) % 1440))
+		}
+		if (listEnabled.any { it.listDaysOfWeek.isNotEmpty() }) {
+			listBoundaries.add(getNextOccurrenceMs(objNow, 0))
+		} else if (listEnabled.any { it.listMonths.isNotEmpty() }) {
+			val objMonth = (objNow.clone() as Calendar).apply {
+				set(Calendar.DAY_OF_MONTH, 1)
+				add(Calendar.MONTH, 1)
+				set(Calendar.HOUR_OF_DAY, 0)
+				set(Calendar.MINUTE, 0)
+				set(Calendar.SECOND, 0)
+				set(Calendar.MILLISECOND, 0)
+			}
+			listBoundaries.add(objMonth.timeInMillis)
+		}
+		return listBoundaries.minOrNull()
+	}
+
+	/**
+	 * Calculates the next occurrence of a local minute of day.
+	 *
+	 * @param objNow Current local calendar time.
+	 * @param intMinuteOfDay Minute from midnight.
+	 * @return Next occurrence in wall-clock milliseconds.
+	 */
+	private fun getNextOccurrenceMs(objNow: Calendar, intMinuteOfDay: Int): Long {
+		val objTarget = (objNow.clone() as Calendar).apply {
+			set(Calendar.HOUR_OF_DAY, intMinuteOfDay / 60)
+			set(Calendar.MINUTE, intMinuteOfDay % 60)
 			set(Calendar.SECOND, 0)
 			set(Calendar.MILLISECOND, 0)
 		}
-		if (calendar.timeInMillis <= System.currentTimeMillis()) {
-			calendar.add(Calendar.DAY_OF_YEAR, 1)
+		if (objTarget.timeInMillis <= objNow.timeInMillis) {
+			objTarget.add(Calendar.DAY_OF_YEAR, 1)
+			// Reapply the target to avoid carrying a DST gap into the next day.
+			objTarget.set(Calendar.HOUR_OF_DAY, intMinuteOfDay / 60)
+			objTarget.set(Calendar.MINUTE, intMinuteOfDay % 60)
 		}
-		return calendar.timeInMillis
+		return objTarget.timeInMillis
 	}
 }

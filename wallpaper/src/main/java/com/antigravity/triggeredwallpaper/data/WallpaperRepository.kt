@@ -1,6 +1,8 @@
 package com.antigravity.triggeredwallpaper.data
 
 import android.content.Context
+import android.util.Log
+import com.antigravity.triggeredcore.data.writeAtomicConfig
 import com.antigravity.triggeredcore.model.CoreGeofenceData
 import com.antigravity.triggeredcore.model.TokenKeyHelper
 import com.antigravity.triggeredcore.model.TokenType
@@ -15,8 +17,10 @@ import com.antigravity.triggeredwallpaper.scheduler.WallpaperGeofenceScheduler
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -26,6 +30,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
 private data class ExternalGeofenceEnvelope(
@@ -51,7 +57,14 @@ class WallpaperRepository private constructor(private val appContext: Context) {
 
 	private val configFile = File(appContext.filesDir, "wallpaper_config.json")
 	private val objMutex = Mutex()
-	private val repositoryScope = CoroutineScope(Dispatchers.IO)
+	private val objRepositoryScope = CoroutineScope(Dispatchers.IO)
+
+	@Volatile
+	private var objCommittedConfig: WallpaperConfigData? = null
+	private var boolInitialized = false
+	private var boolConfigUnreadable = false
+	private val objConfigErrors = MutableSharedFlow<String>(extraBufferCapacity = 1)
+	val flowConfigErrors = objConfigErrors.asSharedFlow()
 
 	private val _flowFolderSets = MutableStateFlow<List<FolderSet>>(emptyList())
 	val flowFolderSets: StateFlow<List<FolderSet>> = _flowFolderSets.asStateFlow()
@@ -115,28 +128,35 @@ class WallpaperRepository private constructor(private val appContext: Context) {
 		}
 	}
 
-	private fun currentWallpaperSnapshot(): WallpaperConfigData = WallpaperConfigData(
-		listFolderSets = _flowFolderSets.value,
-		listUserTokens = _flowUserTokens.value,
-		listGeofences = _flowGeofences.value,
-		objSettings = _flowSettings.value,
-		stringSourceDeviceId = getLocalDeviceId()
-	)
+	/**
+	 * Reads the last committed wallpaper configuration as a single snapshot.
+	 *
+	 * @return Published configuration, or null before a successful load or commit.
+	 */
+	internal fun getCommittedConfig(): WallpaperConfigData? = objCommittedConfig
+
+	/**
+	 * Builds a snapshot for mutation or export, with this installation's ID.
+	 *
+	 * @return Current [WallpaperConfigData] or an empty initial snapshot.
+	 */
+	private fun currentWallpaperSnapshot(): WallpaperConfigData =
+		(objCommittedConfig ?: WallpaperConfigData()).copy(stringSourceDeviceId = getLocalDeviceId())
 
 	/**
 	 * Inserts or updates a [UserToken] and synchronizes projected geofences and hardware geofence registrations.
 	 */
 	suspend fun saveUserToken(objToken: UserToken) = withContext(Dispatchers.IO) {
+		ensureLoaded()
 		objMutex.withLock {
 			val listCurrent = _flowUserTokens.value.toMutableList()
 			val intIndex = listCurrent.indexOfFirst { it.stringId == objToken.stringId }
 			val objClean = objToken.copy(stringKey = TokenKeyHelper.normalizeTokenKey(objToken.stringKey))
 			if (intIndex >= 0) listCurrent[intIndex] = objClean else listCurrent.add(objClean)
-			_flowUserTokens.value = listCurrent
-			val listProjectedGeos = projectGeofencesFromTokens(listCurrent)
-			_flowGeofences.value = listProjectedGeos
-			saveConfigInternal(currentWallpaperSnapshot())
-			WallpaperGeofenceScheduler.synchronizeGeofences(appContext, listProjectedGeos, _flowFolderSets.value)
+			val objUpdated = currentWallpaperSnapshot().copy(listUserTokens = listCurrent, listGeofences = projectGeofencesFromTokens(listCurrent))
+			if (!commitConfig(objUpdated)) return@withLock false
+			synchronizeGeofences(objUpdated)
+			true
 		}
 	}
 
@@ -144,197 +164,248 @@ class WallpaperRepository private constructor(private val appContext: Context) {
 	 * Deletes a [UserToken] by ID and synchronizes projected geofences.
 	 */
 	suspend fun deleteUserToken(stringTokenId: String) = withContext(Dispatchers.IO) {
+		ensureLoaded()
 		objMutex.withLock {
 			val listCurrent = _flowUserTokens.value.filterNot { it.stringId == stringTokenId }
-			_flowUserTokens.value = listCurrent
-			val listProjectedGeos = projectGeofencesFromTokens(listCurrent)
-			_flowGeofences.value = listProjectedGeos
-			saveConfigInternal(currentWallpaperSnapshot())
-			WallpaperGeofenceScheduler.synchronizeGeofences(appContext, listProjectedGeos, _flowFolderSets.value)
+			val objUpdated = currentWallpaperSnapshot().copy(listUserTokens = listCurrent, listGeofences = projectGeofencesFromTokens(listCurrent))
+			if (!commitConfig(objUpdated)) return@withLock false
+			synchronizeGeofences(objUpdated)
+			true
 		}
 	}
 
-	// In-memory cache of scanned images per folder set and shuffle queues
-	private val mapScannedImages = mutableMapOf<String, List<ImageItem>>()
-	private val mapShuffleQueues = mutableMapOf<String, MutableList<ImageItem>>()
+	/** Cache entry tied to the resolved folders, so token edits invalidate old scans. */
+	private data class ScannedImages(val listFolders: List<String>, val listImages: List<ImageItem>)
+
+	private val mapScannedImages = ConcurrentHashMap<String, ScannedImages>()
+	private val mapShuffleQueues = ConcurrentHashMap<Pair<String, WallpaperTarget>, List<ImageItem>>()
 
 	init {
-		loadConfiguration()
+		objRepositoryScope.launch { ensureLoaded() }
 	}
 
-	fun loadConfiguration() {
-		repositoryScope.launch {
-			objMutex.withLock {
-				try {
-					if (configFile.exists()) {
-						val stringJson = configFile.readText()
-						val objData = normalizeWallpaperConfig(jsonSerializer.decodeFromString<WallpaperConfigData>(stringJson))
-						_flowFolderSets.value = objData.listFolderSets
-						_flowUserTokens.value = objData.listUserTokens
-						_flowGeofences.value = objData.listGeofences
-						_flowSettings.value = objData.objSettings
-						WallpaperGeofenceScheduler.synchronizeGeofences(appContext, objData.listGeofences, objData.listFolderSets)
-					} else {
-						// Create initial sample configuration
-						val objInitialData = normalizeWallpaperConfig(
-							WallpaperConfigData(
-								listFolderSets = listOf(
-									FolderSet(
-										stringId = "sample_default",
-										stringName = "All Wallpapers",
-										listFolderUris = emptyList(),
-										boolQuickTileEnabled = true,
-										intIntervalMinutes = 60,
-										boolChangeOnRotate = true,
-										boolChangeOnFold = true,
-										boolChangeOnCharging = false,
-										boolChangeOnDoubleTap = true,
-										wallpaperTarget = WallpaperTarget.BOTH
-									)
-								),
-								listGeofences = listOf(
-									GeofenceArea(
-										stringId = "geo_home",
-										stringName = "Home",
-										doubleLatitude = 37.4220,
-										doubleLongitude = -122.0841,
-										floatRadiusMeters = 200f
-									)
-								),
-								objSettings = AppSettings()
-							)
+	/**
+	 * Loads the configuration once before any trigger or mutation can read it.
+	 *
+	 * @return True if a usable configuration has been published.
+	 */
+	suspend fun ensureLoaded(): Boolean = withContext(Dispatchers.IO) {
+		objMutex.withLock {
+			if (boolInitialized) return@withLock objCommittedConfig != null
+			boolInitialized = true
+			try {
+				if (configFile.exists()) {
+					val objData = normalizeWallpaperConfig(jsonSerializer.decodeFromString<WallpaperConfigData>(configFile.readText()))
+					publishConfig(objData)
+				} else {
+					val objInitialData = normalizeWallpaperConfig(
+						WallpaperConfigData(
+							listFolderSets = listOf(
+								FolderSet(
+									stringId = "sample_default",
+									stringName = "All Wallpapers",
+									listFolderUris = emptyList(),
+									boolQuickTileEnabled = true,
+									intIntervalMinutes = 60,
+									boolChangeOnRotate = true,
+									boolChangeOnFold = true,
+									boolChangeOnCharging = false,
+									boolChangeOnDoubleTap = true,
+									wallpaperTarget = WallpaperTarget.BOTH
+								)
+							),
+							listGeofences = listOf(
+								GeofenceArea(
+									stringId = "geo_home",
+									stringName = "Home",
+									doubleLatitude = 37.4220,
+									doubleLongitude = -122.0841,
+									floatRadiusMeters = 200f
+								)
+							),
+							objSettings = AppSettings()
 						)
-						saveConfigInternal(objInitialData)
-						_flowFolderSets.value = objInitialData.listFolderSets
-						_flowUserTokens.value = objInitialData.listUserTokens
-						_flowGeofences.value = objInitialData.listGeofences
-						_flowSettings.value = objInitialData.objSettings
-						WallpaperGeofenceScheduler.synchronizeGeofences(appContext, objInitialData.listGeofences, objInitialData.listFolderSets)
-					}
-				} catch (e: Exception) {
-					e.printStackTrace()
+					)
+					if (!commitConfig(objInitialData)) return@withLock false
 				}
+			} catch (objException: Exception) {
+				boolConfigUnreadable = true
+				Log.e(TAG, "[WallpaperRepository] Error loading configuration - ${objException.javaClass.simpleName}: ${objException.message}")
+				objConfigErrors.tryEmit("Could not load the saved configuration. Restore a backup to replace it.")
+				return@withLock false
 			}
+			val objData = objCommittedConfig ?: return@withLock false
+			synchronizeGeofences(objData)
+			true
 		}
 	}
 
-	private fun saveConfigInternal(objData: WallpaperConfigData) {
+	/**
+	 * Publishes a persisted configuration and refreshes image caches when folder definitions change.
+	 *
+	 * @param objData Configuration loaded from disk or just committed.
+	 * @return Unit.
+	 */
+	private fun publishConfig(objData: WallpaperConfigData) {
+		val objPrevious = objCommittedConfig
+		if (objPrevious == null || objPrevious.listFolderSets != objData.listFolderSets || objPrevious.listUserTokens != objData.listUserTokens) {
+			clearImageCache()
+		}
+		objCommittedConfig = objData
+		_flowFolderSets.value = objData.listFolderSets
+		_flowUserTokens.value = objData.listUserTokens
+		_flowGeofences.value = objData.listGeofences
+		_flowSettings.value = objData.objSettings
+	}
+
+	/**
+	 * Saves and publishes the configuration under the repository mutex.
+	 *
+	 * @param objData Complete configuration to commit.
+	 * @param boolReplaceUnreadable Whether to allow an explicit backup restore over unreadable data.
+	 * @return True after successful persistence and publication.
+	 */
+	private fun commitConfig(objData: WallpaperConfigData, boolReplaceUnreadable: Boolean = false): Boolean {
+		if (boolConfigUnreadable && !boolReplaceUnreadable) {
+			objConfigErrors.tryEmit("The saved configuration could not be read. Restore a backup to replace it.")
+			return false
+		}
 		try {
-			val stringJson = jsonSerializer.encodeToString(objData)
-			configFile.writeText(stringJson)
-		} catch (e: Exception) {
-			e.printStackTrace()
+			writeAtomicConfig(configFile, jsonSerializer.encodeToString(objData))
+		} catch (objException: Exception) {
+			Log.e(TAG, "[WallpaperRepository] Error writing configuration - ${objException.javaClass.simpleName}: ${objException.message}")
+			objConfigErrors.tryEmit("Could not save the configuration. Your previous settings are still in use.")
+			return false
+		}
+		boolConfigUnreadable = false
+		publishConfig(objData)
+		return true
+	}
+
+	/**
+	 * Updates location monitoring after loading or saving a rule configuration.
+	 *
+	 * @param objData Committed configuration that supplies sets and geofences.
+	 * @return Unit. Failures are logged separately from the committed save.
+	 */
+	private fun synchronizeGeofences(objData: WallpaperConfigData) {
+		try {
+			WallpaperGeofenceScheduler.synchronizeGeofences(appContext, objData.listGeofences, objData.listFolderSets)
+		} catch (objException: Exception) {
+			Log.e(TAG, "[WallpaperRepository] Error synchronizing geofences - ${objException.javaClass.simpleName}: ${objException.message}")
 		}
 	}
 
+	/**
+	 * Upserts a Folder Set and restores scheduling from the committed configuration.
+	 *
+	 * @param objSet Folder Set to save.
+	 * @return True if the updated configuration was saved.
+	 */
 	suspend fun saveFolderSet(objSet: FolderSet) = withContext(Dispatchers.IO) {
+		ensureLoaded()
 		objMutex.withLock {
-			val listCurrent = _flowFolderSets.value.toMutableList()
-			val intExistingIndex = listCurrent.indexOfFirst { it.stringId == objSet.stringId }
-			if (intExistingIndex >= 0) {
-				listCurrent[intExistingIndex] = objSet
-			} else {
-				listCurrent.add(objSet)
-			}
-			_flowFolderSets.value = listCurrent
-			// Invalidate cache for this set
-			mapScannedImages.remove(objSet.stringId)
-			mapShuffleQueues.remove(objSet.stringId)
-
-			saveConfigInternal(
-				WallpaperConfigData(
-					listFolderSets = listCurrent,
-					listGeofences = _flowGeofences.value,
-					objSettings = _flowSettings.value
-				)
-			)
-			WallpaperGeofenceScheduler.synchronizeGeofences(appContext, _flowGeofences.value, listCurrent)
+			val objBase = currentWallpaperSnapshot()
+			val listCurrent = objBase.listFolderSets.toMutableList()
+			val intIndex = listCurrent.indexOfFirst { it.stringId == objSet.stringId }
+			if (intIndex >= 0) listCurrent[intIndex] = objSet else listCurrent.add(objSet)
+			val objUpdated = objBase.copy(listFolderSets = listCurrent)
+			if (!commitConfig(objUpdated)) return@withLock false
+			synchronizeGeofences(objUpdated)
 			WallpaperAlarmScheduler.scheduleNextAlarm(appContext)
+			true
 		}
 	}
 
+	/**
+	 * Deletes a Folder Set and restores scheduling from the committed configuration.
+	 *
+	 * @param stringSetId ID of the set to remove.
+	 * @return True if the updated configuration was saved.
+	 */
 	suspend fun deleteFolderSet(stringSetId: String) = withContext(Dispatchers.IO) {
+		ensureLoaded()
 		objMutex.withLock {
-			val listCurrent = _flowFolderSets.value.filterNot { it.stringId == stringSetId }
-			_flowFolderSets.value = listCurrent
-			mapScannedImages.remove(stringSetId)
-			mapShuffleQueues.remove(stringSetId)
-
-			saveConfigInternal(
-				WallpaperConfigData(
-					listFolderSets = listCurrent,
-					listGeofences = _flowGeofences.value,
-					objSettings = _flowSettings.value
-				)
-			)
-			WallpaperGeofenceScheduler.synchronizeGeofences(appContext, _flowGeofences.value, listCurrent)
+			val objBase = currentWallpaperSnapshot()
+			val objUpdated = objBase.copy(listFolderSets = objBase.listFolderSets.filterNot { it.stringId == stringSetId })
+			if (!commitConfig(objUpdated)) return@withLock false
+			synchronizeGeofences(objUpdated)
 			WallpaperAlarmScheduler.scheduleNextAlarm(appContext)
+			true
 		}
 	}
 
+	/**
+	 * Upserts a geofence while preserving the rest of the configuration.
+	 *
+	 * @param objGeofence Geofence to save.
+	 * @return True if the updated configuration was saved.
+	 */
 	suspend fun saveGeofence(objGeofence: GeofenceArea) = withContext(Dispatchers.IO) {
+		ensureLoaded()
 		objMutex.withLock {
-			val listCurrent = _flowGeofences.value.toMutableList()
-			val intIndex = listCurrent.indexOfFirst { it.stringId == objGeofence.stringId }
-			if (intIndex >= 0) {
-				listCurrent[intIndex] = objGeofence
-			} else {
-				listCurrent.add(objGeofence)
-			}
-			_flowGeofences.value = listCurrent
-
-			saveConfigInternal(
-				WallpaperConfigData(
-					listFolderSets = _flowFolderSets.value,
-					listGeofences = listCurrent,
-					objSettings = _flowSettings.value
-				)
-			)
-			WallpaperGeofenceScheduler.synchronizeGeofences(appContext, listCurrent, _flowFolderSets.value)
+			val objBase = currentWallpaperSnapshot()
+			val listCurrent = objBase.listGeofences.filterNot { it.stringId == objGeofence.stringId } + objGeofence
+			val objUpdated = objBase.copy(listGeofences = listCurrent)
+			if (!commitConfig(objUpdated)) return@withLock false
+			synchronizeGeofences(objUpdated)
+			true
 		}
 	}
 
+	/**
+	 * Removes a geofence while preserving the rest of the configuration.
+	 *
+	 * @param stringGeofenceId Geofence ID to remove.
+	 * @return True if the updated configuration was saved.
+	 */
 	suspend fun deleteGeofence(stringGeofenceId: String) = withContext(Dispatchers.IO) {
+		ensureLoaded()
 		objMutex.withLock {
-			val listCurrent = _flowGeofences.value.filterNot { it.stringId == stringGeofenceId }
-			_flowGeofences.value = listCurrent
-
-			saveConfigInternal(
-				WallpaperConfigData(
-					listFolderSets = _flowFolderSets.value,
-					listGeofences = listCurrent,
-					objSettings = _flowSettings.value
-				)
-			)
-			WallpaperGeofenceScheduler.synchronizeGeofences(appContext, listCurrent, _flowFolderSets.value)
+			val objBase = currentWallpaperSnapshot()
+			val objUpdated = objBase.copy(listGeofences = objBase.listGeofences.filterNot { it.stringId == stringGeofenceId })
+			if (!commitConfig(objUpdated)) return@withLock false
+			synchronizeGeofences(objUpdated)
+			true
 		}
 	}
 
+	/**
+	 * Persists a settings transformation without overwriting concurrent configuration changes.
+	 *
+	 * @param transform Function applying the update to the latest settings.
+	 * @return True if the update was committed or no change was needed.
+	 */
 	suspend fun updateAppSettings(transform: (AppSettings) -> AppSettings) = withContext(Dispatchers.IO) {
+		ensureLoaded()
 		objMutex.withLock {
-			val objUpdated = transform(_flowSettings.value)
-			if (objUpdated == _flowSettings.value) {
-				return@withContext
-			}
-			_flowSettings.value = objUpdated
-			saveConfigInternal(
-				WallpaperConfigData(
-					listFolderSets = _flowFolderSets.value,
-					listGeofences = _flowGeofences.value,
-					objSettings = objUpdated
-				)
-			)
+			val objBase = currentWallpaperSnapshot()
+			val objUpdated = transform(objBase.objSettings)
+			objUpdated == objBase.objSettings || commitConfig(objBase.copy(objSettings = objUpdated))
 		}
 	}
 
-	fun exportConfigurationJson(): String {
-		return jsonSerializer.encodeToString(currentWallpaperSnapshot())
-	}
+	/**
+	 * Serializes the committed configuration for export.
+	 *
+	 * @return JSON backup of the current wallpaper configuration.
+	 */
+	fun exportConfigurationJson(): String = jsonSerializer.encodeToString(
+		checkNotNull(getCommittedConfig()) { "No saved wallpaper configuration is loaded" }.copy(stringSourceDeviceId = getLocalDeviceId())
+	)
 
+	/**
+	 * Imports a backup, retaining existing local per-device values when requested.
+	 *
+	 * @param stringJson JSON backup to decode.
+	 * @param boolKeepExistingPerDeviceValues Whether to retain local settings for per-device tokens.
+	 * @return True after the imported configuration is committed.
+	 */
 	suspend fun importConfigurationJson(
 		stringJson: String,
 		boolKeepExistingPerDeviceValues: Boolean = true
 	): Boolean = withContext(Dispatchers.IO) {
+		ensureLoaded()
 		objMutex.withLock {
 			try {
 				val objRaw = jsonSerializer.decodeFromString<WallpaperConfigData>(stringJson)
@@ -358,13 +429,8 @@ class WallpaperRepository private constructor(private val appContext: Context) {
 					listGeofences = listProjectedGeos,
 					stringSourceDeviceId = getLocalDeviceId()
 				)
-				_flowFolderSets.value = objApplied.listFolderSets
-				_flowUserTokens.value = listMergedTokens
-				_flowGeofences.value = listProjectedGeos
-				_flowSettings.value = objApplied.objSettings
-				saveConfigInternal(objApplied)
-				clearImageCache()
-				WallpaperGeofenceScheduler.synchronizeGeofences(appContext, listProjectedGeos, objApplied.listFolderSets)
+				if (!commitConfig(objApplied, boolReplaceUnreadable = true)) return@withLock false
+				synchronizeGeofences(objApplied)
 				WallpaperAlarmScheduler.scheduleNextAlarm(appContext)
 				true
 			} catch (e: Exception) {
@@ -381,6 +447,7 @@ class WallpaperRepository private constructor(private val appContext: Context) {
 	 * @return Number of geofences imported/updated, or `-1` on parse error.
 	 */
 	suspend fun importGeofencesFromExternalJson(stringJson: String): Int = withContext(Dispatchers.IO) {
+		ensureLoaded()
 		objMutex.withLock {
 			val objEnvelope = try {
 				jsonSerializer.decodeFromString<ExternalGeofenceEnvelope>(stringJson)
@@ -402,15 +469,9 @@ class WallpaperRepository private constructor(private val appContext: Context) {
 					listMerged.add(objGeo)
 				}
 			}
-			_flowGeofences.value = listMerged
-			saveConfigInternal(
-				WallpaperConfigData(
-					listFolderSets = _flowFolderSets.value,
-					listGeofences = listMerged,
-					objSettings = _flowSettings.value
-				)
-			)
-			WallpaperGeofenceScheduler.synchronizeGeofences(appContext, listMerged, _flowFolderSets.value)
+			val objUpdated = currentWallpaperSnapshot().copy(listGeofences = listMerged)
+			if (!commitConfig(objUpdated)) return@withContext -1
+			synchronizeGeofences(objUpdated)
 			objEnvelope.listGeofences.size
 		}
 	}
@@ -422,6 +483,7 @@ class WallpaperRepository private constructor(private val appContext: Context) {
 	 * @return Number of tokens imported/updated.
 	 */
 	suspend fun importSelectedTokens(listSelectedTokens: List<UserToken>): Int = withContext(Dispatchers.IO) {
+		ensureLoaded()
 		if (listSelectedTokens.isEmpty()) return@withContext 0
 		objMutex.withLock {
 			val listCurrent = _flowUserTokens.value.toMutableList()
@@ -443,19 +505,9 @@ class WallpaperRepository private constructor(private val appContext: Context) {
 					listCurrent.add(objClean)
 				}
 			}
-			_flowUserTokens.value = listCurrent
-			val listProjectedGeos = projectGeofencesFromTokens(listCurrent)
-			_flowGeofences.value = listProjectedGeos
-			saveConfigInternal(
-				WallpaperConfigData(
-					listFolderSets = _flowFolderSets.value,
-					listUserTokens = listCurrent,
-					listGeofences = listProjectedGeos,
-					objSettings = _flowSettings.value,
-					stringSourceDeviceId = getLocalDeviceId()
-				)
-			)
-			WallpaperGeofenceScheduler.synchronizeGeofences(appContext, listProjectedGeos, _flowFolderSets.value)
+			val objUpdated = currentWallpaperSnapshot().copy(listUserTokens = listCurrent, listGeofences = projectGeofencesFromTokens(listCurrent))
+			if (!commitConfig(objUpdated)) return@withContext -1
+			synchronizeGeofences(objUpdated)
 			listSelectedTokens.size
 		}
 	}
@@ -481,70 +533,76 @@ class WallpaperRepository private constructor(private val appContext: Context) {
 		}
 	}
 
+	/**
+	 * Scans the folders currently resolved for a Folder Set.
+	 *
+	 * @param objSet Folder Set to scan.
+	 * @param boolForceRescan Whether to ignore the cached result.
+	 * @return Readable images, in stable order for sequential rotation.
+	 */
 	suspend fun getImagesForSet(objSet: FolderSet, boolForceRescan: Boolean = false): List<ImageItem> = withContext(Dispatchers.IO) {
-		if (!boolForceRescan) {
-			val listCached = mapScannedImages[objSet.stringId]
-			if (!listCached.isNullOrEmpty()) {
-				return@withContext listCached
-			}
+		val listFolders = TokenKeyHelper.expandListEntries(objSet.listFolderUris, _flowUserTokens.value)
+		val objCached = mapScannedImages[objSet.stringId]
+		if (!boolForceRescan && objCached?.listFolders == listFolders && objCached.listImages.isNotEmpty()) {
+			return@withContext objCached.listImages
 		}
-
-		val listFound = mutableListOf<ImageItem>()
-		val listResolvedFolderUris = TokenKeyHelper.expandListEntries(objSet.listFolderUris, _flowUserTokens.value)
-		for (stringUri in listResolvedFolderUris) {
-			val listFolderImages = ImageScanner.scanFolderImages(appContext, stringUri)
-			listFound.addAll(listFolderImages)
-		}
-
-		val listValid = listFound.filter { isImageFileAccessible(it) }
-		mapScannedImages[objSet.stringId] = listValid
-		return@withContext listValid
+		val listImages = listFolders.flatMap { ImageScanner.scanFolderImages(appContext, it) }
+			.distinctBy { it.stringUri }
+			.filter(::isImageFileAccessible)
+			.sortedWith(compareBy<ImageItem> { it.stringDisplayName.lowercase(Locale.ROOT) }.thenBy { it.stringUri })
+		mapScannedImages[objSet.stringId] = ScannedImages(listFolders, listImages)
+		listImages
 	}
 
-	suspend fun selectNextImage(objSet: FolderSet): ImageItem? = withContext(Dispatchers.IO) {
+	/**
+	 * Selects a readable image following the current image for the requested screen.
+	 *
+	 * @param objSet Folder Set supplying candidate images.
+	 * @param wallpaperTarget Screen whose rotation state should advance.
+	 * @param stringCurrentUri Currently selected URI, or null when entering a different set.
+	 * @return Next image, or null if the set has no readable images.
+	 */
+	suspend fun selectNextImage(objSet: FolderSet, wallpaperTarget: WallpaperTarget, stringCurrentUri: String?): ImageItem? = withContext(Dispatchers.IO) {
 		val listImages = getImagesForSet(objSet)
-		if (listImages.isEmpty()) {
-			return@withContext null
+		if (listImages.isEmpty()) return@withContext null
+		val listReadable = listImages.filter(::isImageFileAccessible)
+		if (!_flowSettings.value.boolRandomizeImages) {
+			val listSequential = if (listReadable.size == listImages.size) listReadable else getImagesForSet(objSet, boolForceRescan = true)
+			return@withContext findNextSequentialImage(listSequential, stringCurrentUri)
 		}
 
-		val boolRandomize = _flowSettings.value.boolRandomizeImages
-		if (!boolRandomize) {
-			for (objCandidate in listImages) {
-				if (isImageFileAccessible(objCandidate)) {
-					return@withContext objCandidate
-				}
-			}
-			val listFresh = getImagesForSet(objSet, boolForceRescan = true)
-			return@withContext listFresh.firstOrNull { isImageFileAccessible(it) }
+		val pairKey = objSet.stringId to wallpaperTarget
+		val setReadable = listReadable.map { it.stringUri }.toSet()
+		val listQueued = mapShuffleQueues[pairKey].orEmpty().filter { it.stringUri in setReadable && it.stringUri != stringCurrentUri }
+		if (listQueued.isNotEmpty()) {
+			mapShuffleQueues[pairKey] = listQueued.drop(1)
+			return@withContext listQueued.first()
 		}
-
-		var queue = mapShuffleQueues[objSet.stringId]
-		if (queue == null || queue.isEmpty()) {
-			val listShuffled = listImages.filter { isImageFileAccessible(it) }.shuffled().toMutableList()
-			mapShuffleQueues[objSet.stringId] = listShuffled
-			queue = listShuffled
+		val listShuffled = getImagesForSet(objSet, boolForceRescan = true).shuffled()
+		val listNext = if (listShuffled.size > 1 && listShuffled.first().stringUri == stringCurrentUri) {
+			listShuffled.drop(1) + listShuffled.first()
+		} else {
+			listShuffled
 		}
-
-		while (queue.isNotEmpty()) {
-			val objCandidate = queue.removeAt(0)
-			if (isImageFileAccessible(objCandidate)) {
-				return@withContext objCandidate
-			}
-		}
-
-		// Queue exhausted or all candidates were deleted; perform fresh scan
-		val listFresh = getImagesForSet(objSet, boolForceRescan = true)
-		val listFreshValid = listFresh.filter { isImageFileAccessible(it) }.shuffled().toMutableList()
-		if (listFreshValid.isNotEmpty()) {
-			val objSelected = listFreshValid.removeAt(0)
-			mapShuffleQueues[objSet.stringId] = listFreshValid
-			return@withContext objSelected
-		}
-
-		return@withContext null
+		mapShuffleQueues[pairKey] = listNext.drop(1)
+		listNext.firstOrNull()
 	}
 
 	companion object {
+		private const val TAG = "WallpaperRepository"
+
+		/**
+		 * Finds the next image in the supplied stable order, wrapping at the end.
+		 *
+		 * @param listImages Accessible candidates in order.
+		 * @param stringCurrentUri URI currently selected for the screen.
+		 * @return Next image, or null when the list is empty.
+		 */
+		internal fun findNextSequentialImage(listImages: List<ImageItem>, stringCurrentUri: String?): ImageItem? {
+			val intCurrent = listImages.indexOfFirst { it.stringUri == stringCurrentUri }
+			return listImages.getOrNull(intCurrent + 1) ?: listImages.firstOrNull()
+		}
+
 		@Volatile
 		private var instance: WallpaperRepository? = null
 

@@ -2,6 +2,7 @@ package com.antigravity.triggeredactions.ui.tabs
 
 import android.Manifest
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -73,6 +74,7 @@ import com.antigravity.triggeredactions.model.ShareXProfile
 import com.antigravity.triggeredactions.model.SoundProfile
 import com.antigravity.triggeredactions.model.SoundSourceMode
 import com.antigravity.triggeredactions.model.WebhookProfile
+import com.antigravity.triggeredactions.receiver.ExternalInvocationReceiver
 import com.antigravity.triggeredactions.model.formatBackupFilename
 import com.antigravity.triggeredactions.ui.dialogs.GeofenceEditDialog
 import com.antigravity.triggeredactions.ui.dialogs.ShareXProfileDialog
@@ -147,7 +149,7 @@ fun SettingsTab(
 				onImportConfig(stringJson) { boolOk ->
 					Toast.makeText(
 						objContext,
-						if (boolOk) "Configuration imported!" else "Invalid configuration JSON.",
+						if (boolOk) "Configuration imported!" else "Could not import the configuration.",
 						Toast.LENGTH_SHORT
 					).show()
 				}
@@ -492,6 +494,37 @@ fun SettingsTab(
 			}
 		}
 
+		item {
+			Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+				Text("External Invocation", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+				Text("Enable external invocation on each Action Set you want to run from an automation tool. Keep the access key private.", style = MaterialTheme.typography.bodySmall)
+				Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+					Button(onClick = {
+						val stringKey = ExternalInvocationReceiver.getOrCreateAccessKey(objContext)
+						if (stringKey != null) {
+							val objClip = ClipData.newPlainText("Automation access key", stringKey)
+							objClip.description.extras = android.os.PersistableBundle().apply {
+								putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+							}
+							(objContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(objClip)
+							Toast.makeText(objContext, "Automation access key copied", Toast.LENGTH_SHORT).show()
+						} else {
+							Toast.makeText(objContext, "Could not save the automation access key", Toast.LENGTH_LONG).show()
+						}
+					}) {
+						Text("Copy Access Key")
+					}
+					OutlinedButton(onClick = {
+						val boolReset = ExternalInvocationReceiver.resetAccessKey(objContext)
+						val stringMessage = if (boolReset) "Previous key revoked. Copy a new key to reconnect." else "Could not revoke the access key"
+						Toast.makeText(objContext, stringMessage, Toast.LENGTH_LONG).show()
+					}) {
+						Text("Revoke Key")
+					}
+				}
+			}
+		}
+
 		// 3. Configuration Backup & Restore
 		item {
 			Text("Backup & Restore", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -521,7 +554,7 @@ fun SettingsTab(
 						horizontalArrangement = Arrangement.SpaceBetween,
 						verticalAlignment = Alignment.CenterVertically
 					) {
-						Text("Include Webhook & ShareX Secret Keys", style = MaterialTheme.typography.bodySmall)
+						Text("Include Webhook & ShareX Credentials", style = MaterialTheme.typography.bodySmall)
 						Switch(
 							checked = objSettings.boolIncludeSecretsInBackup,
 							onCheckedChange = { boolVal -> onUpdateSettings { it.copy(boolIncludeSecretsInBackup = boolVal) } }

@@ -11,6 +11,8 @@ You can hand this file directly to an AI assistant (Gemini, Claude, ChatGPT, etc
 
 ---
 
+External invocation permission is local to each installation. Imported sets require opt-in in the app’s editor before an automation tool can request them.
+
 ## 1. Envelope Schema (`ActionSetShareEnvelope`)
 
 ```json

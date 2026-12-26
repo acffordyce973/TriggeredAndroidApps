@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Log
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.antigravity.triggeredactions.data.ActionsRepository
@@ -102,6 +103,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	)
 
 	init {
+		viewModelScope.launch {
+			objRepo.flowConfigErrors.collect { stringMessage ->
+				Toast.makeText(getApplication<Application>(), stringMessage, Toast.LENGTH_LONG).show()
+			}
+		}
 		refreshLiveDeviceState()
 	}
 
@@ -134,7 +140,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 			val objCopy = objSet.copy(
 				stringId = UUID.randomUUID().toString(),
 				stringName = "${objSet.stringName} (Copy)",
-				boolIsEnabled = false
+				boolIsEnabled = false,
+				boolAllowExternalInvocation = false
 			)
 			objRepo.saveActionSet(objCopy)
 		}
@@ -268,7 +275,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 					objRepo.ensureLoaded()
 					val objSettings = objRepo.flowSettings.value
 					val stringFileName = formatBackupFilename(objSettings.stringBackupFilenameTemplate)
-					val stringJson = objRepo.exportConfigurationJson(objSettings.boolIncludeSecretsInBackup)
+					val stringJson = objRepo.exportConfigurationJson()
 
 					// Write to public Downloads via MediaStore (works on Android 10+ even without All Files Access)
 					val objApp = getApplication<Application>()
