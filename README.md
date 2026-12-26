@@ -111,6 +111,8 @@ Use **Settings → Backup & Restore** to export configurations. With **Include W
 
 Tagged GitHub builds require the configured release keystore and signing properties. Before uploading, the workflow verifies each APK against the public signing certificate used on the published Actions and Wallpaper releases. Branch builds use debug APKs. Local debug builds use the configured signing key when available so they can update existing installations.
 
+To recover a failed tagged release with the latest workflow, open **Actions → Triggered Android Apps CI & Release → Run workflow**, select `main`, and enter the existing release tag. The workflow builds the commit at that tag and publishes the signed APK there.
+
 ## 🛠️ Building Locally
 
 ```powershell

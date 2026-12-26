@@ -8,6 +8,12 @@ on:
       - 'actions-v*'
       - 'wallpaper-v*'
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing release tag to build and publish'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -16,7 +22,43 @@ jobs:
   build_and_release:
     runs-on: ubuntu-latest
     steps:
+      - name: Determine Build Targets
+        id: targets
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          stringTag=""
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            stringTag="$INPUT_TAG"
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            stringTag="$GITHUB_REF_NAME"
+          fi
+
+          boolActions=true
+          boolWallpaper=true
+          stringVersion=dev
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$GITHUB_REF_TYPE" == tag ]]; then
+            if [[ ! "$stringTag" =~ ^(actions-|wallpaper-)?v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Use a release tag such as actions-v2.0.0, wallpaper-v1.8.3, or v1.0.0."
+              exit 1
+            fi
+            case "$stringTag" in
+              actions-v*) boolWallpaper=false ;;
+              wallpaper-v*) boolActions=false ;;
+            esac
+            stringVersion="${stringTag#*v}"
+          fi
+          {
+            printf 'release_tag=%s\n' "$stringTag"
+            printf 'version=%s\n' "$stringVersion"
+            printf 'build_actions=%s\n' "$boolActions"
+            printf 'build_wallpaper=%s\n' "$boolWallpaper"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', steps.targets.outputs.release_tag) || github.sha }}
 
       - name: Setup Java 21
         uses: actions/setup-java@v5
@@ -31,9 +73,10 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', 'gradle/libs.versions.toml') }}
+          restore-keys: ${{ runner.os }}-gradle-
 
       - name: Restore Release Signing Material
-        if: github.ref_type == 'tag'
+        if: steps.targets.outputs.release_tag != ''
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_KEY_BASE64 }}
           KEYSTORE_PATH: ${{ secrets.KEYSTORE_KEY_PATH }}
@@ -50,42 +93,40 @@ jobs:
           printf '%s' "$PROPERTIES_BASE64" | base64 --decode > "$PROPERTIES_PATH"
           test -s "$KEYSTORE_PATH" && test -s "$PROPERTIES_PATH"
 
-      - name: Determine Build Targets
-        id: targets
-        run: |
-          REF_NAME="${GITHUB_REF_NAME}"
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            if [[ "$REF_NAME" == actions-v* ]]; then
-              echo "build_actions=true" >> "$GITHUB_OUTPUT"
-              echo "build_wallpaper=false" >> "$GITHUB_OUTPUT"
-              echo "version=${REF_NAME#actions-v}" >> "$GITHUB_OUTPUT"
-            elif [[ "$REF_NAME" == wallpaper-v* ]]; then
-              echo "build_actions=false" >> "$GITHUB_OUTPUT"
-              echo "build_wallpaper=true" >> "$GITHUB_OUTPUT"
-              echo "version=${REF_NAME#wallpaper-v}" >> "$GITHUB_OUTPUT"
-            else
-              echo "build_actions=true" >> "$GITHUB_OUTPUT"
-              echo "build_wallpaper=true" >> "$GITHUB_OUTPUT"
-              echo "version=${REF_NAME#v}" >> "$GITHUB_OUTPUT"
-            fi
-          else
-            echo "build_actions=true" >> "$GITHUB_OUTPUT"
-            echo "build_wallpaper=true" >> "$GITHUB_OUTPUT"
-            echo "version=dev" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Run Tests and Lint
+      - name: Test, Lint, and Build APKs
+        env:
+          RELEASE_TAG: ${{ steps.targets.outputs.release_tag }}
+          BUILD_ACTIONS: ${{ steps.targets.outputs.build_actions }}
+          BUILD_WALLPAPER: ${{ steps.targets.outputs.build_wallpaper }}
+        shell: bash
         run: |
           chmod +x ./gradlew
-          ./gradlew :core:testDebugUnitTest :actions:testDebugUnitTest :wallpaper:testDebugUnitTest \
+          listTasks=(
+            :core:testDebugUnitTest :actions:testDebugUnitTest :wallpaper:testDebugUnitTest
             :actions:lintDebug :wallpaper:lintDebug :wallpaper:assembleDebugAndroidTest
+          )
+          if [[ -z "$RELEASE_TAG" ]]; then
+            listTasks+=(:actions:assembleDebug :wallpaper:assembleDebug)
+          else
+            if [[ "$BUILD_ACTIONS" == true ]]; then listTasks+=(:actions:assembleRelease); fi
+            if [[ "$BUILD_WALLPAPER" == true ]]; then listTasks+=(:wallpaper:assembleRelease); fi
+          fi
 
-      - name: Build Debug APKs
-        if: github.ref_type != 'tag'
-        run: ./gradlew :actions:assembleDebug :wallpaper:assembleDebug
+          fileGradleLog=$(mktemp)
+          trap 'rm -f -- "$fileGradleLog"' EXIT
+          for intDelay in 30 90 0; do
+            if ./gradlew --console=plain "${listTasks[@]}" 2>&1 | tee "$fileGradleLog"; then
+              exit 0
+            fi
+            if [[ "$intDelay" == 0 ]] || ! grep -Eq 'repo\.maven\.apache\.org/.+status code 429' "$fileGradleLog"; then
+              exit 1
+            fi
+            echo "::warning::Maven Central returned HTTP 429. Retrying Gradle in $intDelay seconds."
+            sleep "$intDelay"
+          done
 
       - name: Upload Debug APKs
-        if: github.ref_type != 'tag'
+        if: steps.targets.outputs.release_tag == ''
         uses: actions/upload-artifact@v6
         with:
           name: debug-apks
@@ -94,58 +135,65 @@ jobs:
             wallpaper/build/outputs/apk/debug/wallpaper-debug.apk
           if-no-files-found: error
 
-      - name: Build Triggered Device Actions Release APK
-        if: github.ref_type == 'tag' && steps.targets.outputs.build_actions == 'true'
+      - name: Stage Triggered Device Actions Release APK
+        if: steps.targets.outputs.release_tag != '' && steps.targets.outputs.build_actions == 'true'
         env:
           RELEASE_VERSION: ${{ steps.targets.outputs.version }}
         run: |
-          ./gradlew :actions:assembleRelease
           mkdir -p release_apks
           cp actions/build/outputs/apk/release/actions-release.apk "release_apks/TriggeredDeviceActions-$RELEASE_VERSION.apk"
 
-      - name: Build Triggered Live Wallpaper Release APK
-        if: github.ref_type == 'tag' && steps.targets.outputs.build_wallpaper == 'true'
+      - name: Stage Triggered Live Wallpaper Release APK
+        if: steps.targets.outputs.release_tag != '' && steps.targets.outputs.build_wallpaper == 'true'
         env:
           RELEASE_VERSION: ${{ steps.targets.outputs.version }}
         run: |
-          ./gradlew :wallpaper:assembleRelease
           mkdir -p release_apks
           cp wallpaper/build/outputs/apk/release/wallpaper-release.apk "release_apks/TriggeredLiveWallpaper-$RELEASE_VERSION.apk"
 
       - name: Verify Release Signing Certificate
-        if: github.ref_type == 'tag'
+        if: steps.targets.outputs.release_tag != ''
         env:
           # SHA-256 of the signing certificate on both previously published APKs.
           EXPECTED_SIGNER: bce6b9760ed149806352e73743dd59f19b63713f620f26624735979147bafa83
+          BUILD_TOOLS_VERSION: '36.1.0'
         run: |
           shopt -s nullglob
-          list_apks=(release_apks/*.apk)
-          list_apksigners=("${ANDROID_HOME:?}/build-tools/"*/apksigner)
-          (( ${#list_apks[@]} > 0 && ${#list_apksigners[@]} > 0 ))
-          file_apksigner="${list_apksigners[-1]}"
-          for file_apk in "${list_apks[@]}"; do
-            string_report=$("$file_apksigner" verify --print-certs "$file_apk")
-            string_signer=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print $NF }' <<< "$string_report")
-            if [[ "$string_signer" != "$EXPECTED_SIGNER" ]]; then
-              echo "::error::Unexpected signing certificate for $(basename -- "$file_apk")."
+          listApks=(release_apks/*.apk)
+          (( ${#listApks[@]} > 0 ))
+          # Build Tools 37 changed the signer labels parsed below.
+          fileApkSigner="${ANDROID_HOME:?}/build-tools/$BUILD_TOOLS_VERSION/apksigner"
+          if [[ ! -x "$fileApkSigner" ]]; then
+            sdkmanager "build-tools;$BUILD_TOOLS_VERSION"
+          fi
+          for fileApk in "${listApks[@]}"; do
+            stringReport=$("$fileApkSigner" verify --print-certs "$fileApk")
+            stringSigner=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ { print $NF }' <<< "$stringReport")
+            if [[ "$stringSigner" != "$EXPECTED_SIGNER" ]]; then
+              printf '::error::Unexpected signer for %s. Expected SHA-256 %s.\n' "$(basename -- "$fileApk")" "$EXPECTED_SIGNER"
+              printf '%s\n' "$stringReport"
               exit 1
             fi
+            printf 'Verified signing certificate for %s.\n' "$(basename -- "$fileApk")"
           done
 
       - name: Upload Release APKs to Artifacts
-        if: github.ref_type == 'tag'
+        if: steps.targets.outputs.release_tag != ''
         uses: actions/upload-artifact@v6
         with:
           name: release-apks
           path: release_apks/*.apk
           overwrite: true
+          if-no-files-found: error
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
-        if: github.ref_type == 'tag'
+        if: steps.targets.outputs.release_tag != ''
         with:
+          tag_name: ${{ steps.targets.outputs.release_tag }}
           generate_release_notes: true
           prerelease: false
+          fail_on_unmatched_files: true
           files: |
             release_apks/*.apk
           token: ${{ secrets.REPO_TOKEN || secrets.GITHUB_TOKEN }}
